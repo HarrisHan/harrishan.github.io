@@ -1,11 +1,11 @@
 <?xml version="1.0" encoding="utf-8"?>
 <feed xmlns="http://www.w3.org/2005/Atom">
   <title>Harris Han</title>
-  <subtitle>Harris Han 的技术博客：从 iOS 到智能合约与链上支付，记录实现细节、性能取舍和踩过的坑。</subtitle>
+  <subtitle>Harris Han 的技术博客：从 iOS 相机、视频到 Web3 钱包、智能合约与链上支付，记录实现细节、性能取舍和踩过的坑。</subtitle>
   <link href="https://harrishan.github.io/atom.xml" rel="self"/>
   <link href="https://harrishan.github.io/"/>
   <id>https://harrishan.github.io/</id>
-  <updated>2026-12-18T02:55:21Z</updated>
+  <updated>2026-12-18T03:14:02Z</updated>
   <author><name>Harris Han</name></author>
   <entry>
     <title>Java 后端发链上交易：nonce、gas、卡单替换与结果未知</title>
@@ -1329,6 +1329,155 @@ rm -f &lt;span class=&quot;tk-s&quot;&gt;&quot;$RUNNER_TEMP/dist.p12&quot;&lt;/s
 &lt;p&gt;回头看，iOS 15 是 SwiftUI 可以放心上生产的第一个基线，async/await 让网络层和状态层的代码量都降了一截。我们没有追求&quot;纯 SwiftUI&quot;，把导航和少数复杂控件留给 UIKit，换来了更可预期的行为。单向数据流带来的可测试性是这个项目最值得的投资，reducer 的单测覆盖率很容易做高，重构的时候心里有底。&lt;/p&gt;</content>
   </entry>
   <entry>
+    <title>竖屏短视频 Feed 的播放器设计：复用池、预加载与边下边播</title>
+    <link href="https://harrishan.github.io/2021/12/10/vertical-feed-player-pool-design/"/>
+    <id>https://harrishan.github.io/2021/12/10/vertical-feed-player-pool-design/</id>
+    <published>2021-12-10T00:00:00Z</published>
+    <updated>2021-12-10T00:00:00Z</updated>
+    <summary>在一个视频 App 里做竖屏上下滑 Feed：用播放器池控制实例和解码器数量，预加载下一条，选对切换时机，再用 AVAssetResourceLoaderDelegate 做边下边播缓存。</summary>
+    <content type="html">&lt;p&gt;最近在一个视频 App 里做竖屏上下滑的短视频 Feed。表面上看就是一个全屏分页的列表，每个 cell 里放一个播放器，但真正做下来，问题几乎都集中在播放器的管理上：到底要创建几个播放器、什么时候开始加载下一条、滑动到一半时该不该切、内存和解码器会不会被撑爆，以及同一条视频反复看时能不能不再下载。这篇按做的顺序记录一下。&lt;/p&gt;
+
+&lt;h2&gt;一、为什么不能一个 cell 一个播放器&lt;/h2&gt;
+&lt;p&gt;最早的版本是每个 cell 自己持有一个 &lt;code&gt;AVPlayer&lt;/code&gt; 和 &lt;code&gt;AVPlayerLayer&lt;/code&gt;，cell 复用时替换 item。问题很快就暴露了：快速滑动时，好几个 cell 同时处于&quot;正在加载&quot;的状态，网络被分散；更严重的是，在部分机型上同时存在的、挂了视频 item 的播放器多了以后，会偶发拿到 &lt;code&gt;AVError.decoderTemporarilyUnavailable&lt;/code&gt;（-11839），表现为黑屏有声或者直接播放失败。视频硬解码器是系统级的有限资源，系统没有公开具体上限，而且和分辨率、编码格式有关，所以不能赌它够用。&lt;/p&gt;
+&lt;p&gt;结论是播放器数量必须由一个中心对象来管理，而不是交给 cell。我们定的上限是 3 个：当前、下一条、上一条。超过这个数量的播放器会被回收，回收时调用 &lt;code&gt;replaceCurrentItem(with: nil)&lt;/code&gt; 释放 item 和解码资源。&lt;/p&gt;
+
+&lt;h2&gt;二、播放器池&lt;/h2&gt;
+&lt;p&gt;池子对外只提供两个能力：按视频 ID 取一个播放器（没有就从空闲的里分配），以及告诉池子&quot;当前位置是第几条&quot;，由池子自己决定保留哪些、回收哪些。cell 只负责把拿到的 &lt;code&gt;AVPlayerLayer&lt;/code&gt; 加到自己的视图上，不持有播放器的生命周期。&lt;/p&gt;
+&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;swift&lt;/span&gt;&lt;code class=&quot;language-swift&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;final&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;class&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;FeedPlayerPool&lt;/span&gt; {
+    &lt;span class=&quot;tk-k&quot;&gt;final&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;class&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;Slot&lt;/span&gt; {
+        &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; player = &lt;span class=&quot;tk-t&quot;&gt;AVPlayer&lt;/span&gt;()
+        &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; layer: &lt;span class=&quot;tk-t&quot;&gt;AVPlayerLayer&lt;/span&gt;
+        &lt;span class=&quot;tk-k&quot;&gt;var&lt;/span&gt; videoID: &lt;span class=&quot;tk-t&quot;&gt;String&lt;/span&gt;?
+        &lt;span class=&quot;tk-k&quot;&gt;init&lt;/span&gt;() {
+            layer = &lt;span class=&quot;tk-t&quot;&gt;AVPlayerLayer&lt;/span&gt;(player: player)
+            layer.videoGravity = .resizeAspectFill
+            player.automaticallyWaitsToMinimizeStalling = &lt;span class=&quot;tk-k&quot;&gt;false&lt;/span&gt;
+        }
+    }
+
+    &lt;span class=&quot;tk-k&quot;&gt;private&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;var&lt;/span&gt; slots: [&lt;span class=&quot;tk-t&quot;&gt;Slot&lt;/span&gt;] = (&lt;span class=&quot;tk-n&quot;&gt;0&lt;/span&gt;..&amp;lt;&lt;span class=&quot;tk-n&quot;&gt;3&lt;/span&gt;).map { _ &lt;span class=&quot;tk-k&quot;&gt;in&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;Slot&lt;/span&gt;() }
+
+    &lt;span class=&quot;tk-c&quot;&gt;/// 只查不分配，用于暂停之类的操作&lt;/span&gt;
+    &lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; existingSlot(&lt;span class=&quot;tk-k&quot;&gt;for&lt;/span&gt; id: &lt;span class=&quot;tk-t&quot;&gt;String&lt;/span&gt;) -&amp;gt; &lt;span class=&quot;tk-t&quot;&gt;Slot&lt;/span&gt;? {
+        slots.first { $&lt;span class=&quot;tk-n&quot;&gt;0&lt;/span&gt;.videoID == id }
+    }
+
+    &lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; slot(&lt;span class=&quot;tk-k&quot;&gt;for&lt;/span&gt; video: &lt;span class=&quot;tk-t&quot;&gt;FeedVideo&lt;/span&gt;) -&amp;gt; &lt;span class=&quot;tk-t&quot;&gt;Slot&lt;/span&gt; {
+        &lt;span class=&quot;tk-k&quot;&gt;if&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; s = slots.first(&lt;span class=&quot;tk-k&quot;&gt;where&lt;/span&gt;: { $&lt;span class=&quot;tk-n&quot;&gt;0&lt;/span&gt;.videoID == video.id }) { &lt;span class=&quot;tk-k&quot;&gt;return&lt;/span&gt; s }
+        &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; s = slots.first(&lt;span class=&quot;tk-k&quot;&gt;where&lt;/span&gt;: { $&lt;span class=&quot;tk-n&quot;&gt;0&lt;/span&gt;.videoID == &lt;span class=&quot;tk-k&quot;&gt;nil&lt;/span&gt; }) ?? slots[&lt;span class=&quot;tk-n&quot;&gt;0&lt;/span&gt;]
+        s.player.pause()
+        s.videoID = video.id
+        s.player.replaceCurrentItem(with: &lt;span class=&quot;tk-t&quot;&gt;AVPlayerItem&lt;/span&gt;(url: video.playbackURL))
+        &lt;span class=&quot;tk-k&quot;&gt;return&lt;/span&gt; s
+    }
+
+    &lt;span class=&quot;tk-c&quot;&gt;/// 只保留 keepIDs 里的视频，其余释放 item&lt;/span&gt;
+    &lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; retain(only keepIDs: &lt;span class=&quot;tk-t&quot;&gt;Set&lt;/span&gt;&amp;lt;&lt;span class=&quot;tk-t&quot;&gt;String&lt;/span&gt;&amp;gt;) {
+        &lt;span class=&quot;tk-k&quot;&gt;for&lt;/span&gt; s &lt;span class=&quot;tk-k&quot;&gt;in&lt;/span&gt; slots &lt;span class=&quot;tk-k&quot;&gt;where&lt;/span&gt; s.videoID.map({ !keepIDs.contains($&lt;span class=&quot;tk-n&quot;&gt;0&lt;/span&gt;) }) ?? &lt;span class=&quot;tk-k&quot;&gt;false&lt;/span&gt; {
+            s.player.pause()
+            s.player.replaceCurrentItem(with: &lt;span class=&quot;tk-k&quot;&gt;nil&lt;/span&gt;)
+            s.videoID = &lt;span class=&quot;tk-k&quot;&gt;nil&lt;/span&gt;
+        }
+    }
+}
+&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;这里的 &lt;code&gt;playbackURL&lt;/code&gt; 后面会被换成自定义 scheme 的地址，用来接入缓存，第四节再说。另外，&lt;code&gt;AVPlayerLayer&lt;/code&gt; 从一个 cell 移到另一个 cell 时，要在 &lt;code&gt;CATransaction&lt;/code&gt; 里关掉隐式动画，否则会看到画面从旧位置飞过来。&lt;/p&gt;
+
+&lt;h2&gt;三、预加载和切换时机&lt;/h2&gt;
+&lt;p&gt;当前这条开始播放之后，池子会立刻给下一条分配播放器并挂上 item，但不调用 &lt;code&gt;play()&lt;/code&gt;。挂了 item 的播放器会开始加载数据，等滑过去时通常首帧已经就绪，用户感觉不到起播。预加载的下一条需要限制缓冲量，我们把它的 &lt;code&gt;preferredForwardBufferDuration&lt;/code&gt; 设得比较小，切成当前条之后再恢复成 0，交给系统决定。否则用户停在当前条时，下一条会在后台一直下载，浪费流量和带宽。&lt;/p&gt;
+&lt;p&gt;切换时机我前后改过两次。第一版在 &lt;code&gt;scrollViewDidEndDecelerating&lt;/code&gt; 里切，体验上会慢半拍：手指一松，页面要等减速动画结束才开始播。第二版改成在 &lt;code&gt;scrollViewWillEndDragging(_:withVelocity:targetContentOffset:)&lt;/code&gt; 里根据目标偏移量算出最终会停在哪一页，提前开始切，但这时页面还在动，画面跟着滑入时就已经在播放了，效果好很多。&lt;/p&gt;
+&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;swift&lt;/span&gt;&lt;code class=&quot;language-swift&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; scrollViewWillEndDragging(_ scrollView: &lt;span class=&quot;tk-t&quot;&gt;UIScrollView&lt;/span&gt;,
+                               withVelocity velocity: &lt;span class=&quot;tk-t&quot;&gt;CGPoint&lt;/span&gt;,
+                               targetContentOffset: &lt;span class=&quot;tk-t&quot;&gt;UnsafeMutablePointer&lt;/span&gt;&amp;lt;&lt;span class=&quot;tk-t&quot;&gt;CGPoint&lt;/span&gt;&amp;gt;) {
+    &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; pageHeight = scrollView.bounds.height
+    &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; target = &lt;span class=&quot;tk-t&quot;&gt;Int&lt;/span&gt;((targetContentOffset.pointee.y / pageHeight).rounded())
+    &lt;span class=&quot;tk-k&quot;&gt;guard&lt;/span&gt; target != currentIndex, videos.indices.contains(target) &lt;span class=&quot;tk-k&quot;&gt;else&lt;/span&gt; { &lt;span class=&quot;tk-k&quot;&gt;return&lt;/span&gt; }
+
+    pool.existingSlot(&lt;span class=&quot;tk-k&quot;&gt;for&lt;/span&gt;: videos[currentIndex].id)?.player.pause()
+    currentIndex = target
+
+    &lt;span class=&quot;tk-c&quot;&gt;// 先回收窗口外的播放器，再分配，避免误占正在用的 slot&lt;/span&gt;
+    &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; window = max(&lt;span class=&quot;tk-n&quot;&gt;0&lt;/span&gt;, target - &lt;span class=&quot;tk-n&quot;&gt;1&lt;/span&gt;)...min(videos.count - &lt;span class=&quot;tk-n&quot;&gt;1&lt;/span&gt;, target + &lt;span class=&quot;tk-n&quot;&gt;1&lt;/span&gt;)
+    pool.retain(only: &lt;span class=&quot;tk-t&quot;&gt;Set&lt;/span&gt;(window.map { videos[$&lt;span class=&quot;tk-n&quot;&gt;0&lt;/span&gt;].id }))
+
+    &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; current = pool.slot(&lt;span class=&quot;tk-k&quot;&gt;for&lt;/span&gt;: videos[target])
+    current.player.currentItem?.preferredForwardBufferDuration = &lt;span class=&quot;tk-n&quot;&gt;0&lt;/span&gt;
+    current.player.play()
+
+    &lt;span class=&quot;tk-k&quot;&gt;if&lt;/span&gt; target + &lt;span class=&quot;tk-n&quot;&gt;1&lt;/span&gt; &amp;lt; videos.count {
+        &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; next = pool.slot(&lt;span class=&quot;tk-k&quot;&gt;for&lt;/span&gt;: videos[target + &lt;span class=&quot;tk-n&quot;&gt;1&lt;/span&gt;])
+        next.player.currentItem?.preferredForwardBufferDuration = &lt;span class=&quot;tk-n&quot;&gt;2&lt;/span&gt;
+    }
+}
+&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;还有两个细节。上一条要保留，因为用户往回滑是很常见的操作，保留着可以直接继续播，不用重新加载；页面离开、进入后台或收到内存警告时，池子要把除当前条之外的播放器都释放掉，并且先暂停当前条。&lt;/p&gt;
+
+&lt;h2&gt;四、边下边播：AVAssetResourceLoaderDelegate&lt;/h2&gt;
+&lt;p&gt;短视频的特点是同一条会被反复看，用户往回滑、重播都很常见。AVPlayer 自己的缓存不受我们控制，所以我们用 &lt;code&gt;AVAssetResourceLoaderDelegate&lt;/code&gt; 接管数据加载：把播放地址的 scheme 改成一个自定义的（比如把 &lt;code&gt;https&lt;/code&gt; 换成 &lt;code&gt;feedcache&lt;/code&gt;），AVURLAsset 不认识这个 scheme，就会把每个数据请求交给 delegate。delegate 先查本地缓存文件，缺的区间再用 &lt;code&gt;URLSession&lt;/code&gt; 去原地址按 Range 下载，一边写入缓存，一边回填给播放器。&lt;/p&gt;
+&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;swift&lt;/span&gt;&lt;code class=&quot;language-swift&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;final&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;class&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;CachingLoader&lt;/span&gt;: &lt;span class=&quot;tk-t&quot;&gt;NSObject&lt;/span&gt;, &lt;span class=&quot;tk-t&quot;&gt;AVAssetResourceLoaderDelegate&lt;/span&gt; {
+    &lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; resourceLoader(_ loader: &lt;span class=&quot;tk-t&quot;&gt;AVAssetResourceLoader&lt;/span&gt;,
+                        shouldWaitForLoadingOfRequestedResource req: &lt;span class=&quot;tk-t&quot;&gt;AVAssetResourceLoadingRequest&lt;/span&gt;) -&amp;gt; &lt;span class=&quot;tk-t&quot;&gt;Bool&lt;/span&gt; {
+        &lt;span class=&quot;tk-k&quot;&gt;guard&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; originURL = req.request.url?.replacingScheme(with: &lt;span class=&quot;tk-s&quot;&gt;&quot;https&quot;&lt;/span&gt;) &lt;span class=&quot;tk-k&quot;&gt;else&lt;/span&gt; { &lt;span class=&quot;tk-k&quot;&gt;return&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;false&lt;/span&gt; }
+        &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; cache = &lt;span class=&quot;tk-t&quot;&gt;MediaCache&lt;/span&gt;.shared.file(&lt;span class=&quot;tk-k&quot;&gt;for&lt;/span&gt;: originURL)
+
+        &lt;span class=&quot;tk-k&quot;&gt;if&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; info = req.contentInformationRequest, &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; meta = cache.meta {
+            info.contentType = &lt;span class=&quot;tk-t&quot;&gt;AVFileType&lt;/span&gt;.mp4.rawValue   &lt;span class=&quot;tk-c&quot;&gt;// UTI：public.mpeg-4&lt;/span&gt;
+            info.contentLength = meta.length
+            info.isByteRangeAccessSupported = &lt;span class=&quot;tk-k&quot;&gt;true&lt;/span&gt;
+        }
+
+        &lt;span class=&quot;tk-k&quot;&gt;guard&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; data = req.dataRequest &lt;span class=&quot;tk-k&quot;&gt;else&lt;/span&gt; { req.finishLoading(); &lt;span class=&quot;tk-k&quot;&gt;return&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;true&lt;/span&gt; }
+        &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; start = data.currentOffset
+        &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; length = data.requestsAllDataToEndOfResource
+            ? (cache.meta?.length ?? &lt;span class=&quot;tk-n&quot;&gt;0&lt;/span&gt;) - start
+            : &lt;span class=&quot;tk-t&quot;&gt;Int64&lt;/span&gt;(data.requestedLength)
+
+        &lt;span class=&quot;tk-c&quot;&gt;// 先回填本地已有的部分，缺的区间交给下载任务&lt;/span&gt;
+        &lt;span class=&quot;tk-k&quot;&gt;if&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; cached = cache.read(offset: start, length: length) {
+            data.respond(with: cached)
+            &lt;span class=&quot;tk-k&quot;&gt;if&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;Int64&lt;/span&gt;(cached.count) == length { req.finishLoading(); &lt;span class=&quot;tk-k&quot;&gt;return&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;true&lt;/span&gt; }
+        }
+        &lt;span class=&quot;tk-t&quot;&gt;Downloader&lt;/span&gt;.shared.fetch(originURL, from: data.currentOffset, &lt;span class=&quot;tk-k&quot;&gt;for&lt;/span&gt;: req, writingTo: cache)
+        &lt;span class=&quot;tk-k&quot;&gt;return&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;true&lt;/span&gt;
+    }
+
+    &lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; resourceLoader(_ loader: &lt;span class=&quot;tk-t&quot;&gt;AVAssetResourceLoader&lt;/span&gt;,
+                        didCancel req: &lt;span class=&quot;tk-t&quot;&gt;AVAssetResourceLoadingRequest&lt;/span&gt;) {
+        &lt;span class=&quot;tk-t&quot;&gt;Downloader&lt;/span&gt;.shared.cancel(&lt;span class=&quot;tk-k&quot;&gt;for&lt;/span&gt;: req)
+    }
+}
+
+&lt;span class=&quot;tk-k&quot;&gt;extension&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;URL&lt;/span&gt; {
+    &lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; replacingScheme(with scheme: &lt;span class=&quot;tk-t&quot;&gt;String&lt;/span&gt;) -&amp;gt; &lt;span class=&quot;tk-t&quot;&gt;URL&lt;/span&gt;? {
+        &lt;span class=&quot;tk-k&quot;&gt;var&lt;/span&gt; c = &lt;span class=&quot;tk-t&quot;&gt;URLComponents&lt;/span&gt;(url: &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;, resolvingAgainstBaseURL: &lt;span class=&quot;tk-k&quot;&gt;false&lt;/span&gt;)
+        c?.scheme = scheme
+        &lt;span class=&quot;tk-k&quot;&gt;return&lt;/span&gt; c?.url
+    }
+}
+
+&lt;span class=&quot;tk-c&quot;&gt;// 创建 asset 时（片源地址都是 https，这里可以强制解包）&lt;/span&gt;
+&lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; asset = &lt;span class=&quot;tk-t&quot;&gt;AVURLAsset&lt;/span&gt;(url: url.replacingScheme(with: &lt;span class=&quot;tk-s&quot;&gt;&quot;feedcache&quot;&lt;/span&gt;)!)
+asset.resourceLoader.setDelegate(loader, queue: loaderQueue)
+&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;这套方案踩过的坑比较多：&lt;/p&gt;
+&lt;ul&gt;
+&lt;li&gt;&lt;strong&gt;只适合单文件 MP4&lt;/strong&gt;。HLS 的 playlist 和分片如果也用自定义 scheme 接管，要改写 playlist 里的地址，复杂度高很多，所以短视频片源统一使用 MP4。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;moov 必须在文件头&lt;/strong&gt;。如果 moov box 在文件末尾，播放器起播前会先请求文件尾部，边下边播就变成了先跳到最后再下载。转码时要加 faststart，客户端也要能处理这种文件，不能假设一定是顺序请求。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;contentInformationRequest 第一次必须填对&lt;/strong&gt;。第一次请求通常只要前两个字节来探测文件信息，这时还没有缓存元数据，要先发一个小的 Range 请求，从响应头里拿到总长度再回填。&lt;code&gt;contentType&lt;/code&gt; 要填 UTI，而不是 MIME 类型，填错会直接导致播放失败。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;请求会被频繁取消&lt;/strong&gt;。播放器 seek 或者缓冲策略变化时，会取消旧请求并发出新请求，&lt;code&gt;didCancel&lt;/code&gt; 里一定要取消对应的下载任务，否则多个下载会重复写同一个文件区间。&lt;/li&gt;
+&lt;li&gt;&lt;strong&gt;缓存要记录已下载区间&lt;/strong&gt;。缓存文件不是从头连续写入的，需要单独记录哪些区间已经下载完成，读取时按区间判断，不能简单用文件大小来判断。&lt;/li&gt;
+&lt;/ul&gt;
+
+&lt;h2&gt;五、生命周期里的细节&lt;/h2&gt;
+&lt;p&gt;播放器池做好之后，剩下的问题大多和生命周期有关。第一个是循环播放。短视频播完要自动重播，系统提供了 &lt;code&gt;AVPlayerLooper&lt;/code&gt;，但它要求使用 &lt;code&gt;AVQueuePlayer&lt;/code&gt;，并且会在内部复制多个 item，和我们的池子模型不太合。我们的做法是监听 &lt;code&gt;AVPlayerItemDidPlayToEndTime&lt;/code&gt; 通知，收到后 &lt;code&gt;seek(to: .zero)&lt;/code&gt; 再 &lt;code&gt;play()&lt;/code&gt;。因为数据已经在缓存里，重播基本没有等待。通知要在 slot 换 item 的时候重新绑定，否则会收到上一条视频的结束事件，导致当前视频被意外跳回开头。&lt;/p&gt;
+&lt;p&gt;第二个是黑屏。&lt;code&gt;AVPlayerLayer&lt;/code&gt; 在首帧出来之前是黑的，滑到下一条时如果预加载还没完成，用户会看到短暂的黑屏。每个 cell 先放一张封面图，观察 layer 的 &lt;code&gt;isReadyForDisplay&lt;/code&gt;，变为 &lt;code&gt;true&lt;/code&gt; 后再隐藏封面。另外，slot 被分配给新视频时，layer 上还残留着上一条视频的最后一帧，如果不先显示封面挡住，就会闪一下旧画面。&lt;/p&gt;
+&lt;p&gt;第三个是音频。Feed 一般希望在静音开关打开时也能出声，要把 &lt;code&gt;AVAudioSession&lt;/code&gt; 的 category 设为 &lt;code&gt;.playback&lt;/code&gt;；同时要处理电话、闹钟等打断，在 &lt;code&gt;AVAudioSession.interruptionNotification&lt;/code&gt; 里暂停，打断结束后根据 options 判断是否恢复。还有一个容易被忽略的点：用户从 Feed 进入其他页面，比如评论或个人主页，当前条要暂停，但不要释放，回来时能接着播放。只有真正离开 Feed 页面时，才清空整个池子。&lt;/p&gt;
+&lt;p&gt;KVO 观察者的管理也要放在 slot 里统一做。每次换 item 时先移除旧的观察，再给新 item 添加，否则很容易出现观察对象已经释放但观察者还在的问题，在旧系统上会直接崩溃。&lt;/p&gt;
+
+&lt;h2&gt;小结&lt;/h2&gt;
+&lt;p&gt;竖屏 Feed 的流畅感，基本取决于播放器怎么管：数量要有上限，由一个池子统一分配和回收，不交给 cell；下一条要提前挂 item，但要限制缓冲量；切换时机放在手指松开时，而不是滚动停止后；反复观看的内容通过 resource loader 自己缓存。这些做完之后，滑动切换基本做到了即滑即播，内存和解码失败的问题也明显减少了。&lt;/p&gt;</content>
+  </entry>
+  <entry>
     <title>从零启动一个新 App 的工程基建清单</title>
     <link href="https://harrishan.github.io/2021/11/19/new-ios-app-infrastructure-checklist/"/>
     <id>https://harrishan.github.io/2021/11/19/new-ios-app-infrastructure-checklist/</id>
@@ -1511,38 +1660,163 @@ release:
 &lt;p&gt;这份清单里没有一件事是难的，难的是在&quot;先把功能做出来&quot;的压力下坚持先做。我的经验是：依赖方向、配置管理、证书和发版自动化、崩溃符号表这几件，越晚做成本越高，最好在第一个内测包之前完成；而细粒度模块化、async/await 迁移、SPM 迁移这些，可以等项目形态稳定、条件成熟时再推进。&lt;/p&gt;</content>
   </entry>
   <entry>
-    <title>在超大 App 里做业务插件：电商模块的解耦方式</title>
+    <title>AVPlayer 起播优化：把 HLS 首帧耗时拆开来看</title>
+    <link href="https://harrishan.github.io/2021/09/17/avplayer-hls-startup-optimization/"/>
+    <id>https://harrishan.github.io/2021/09/17/avplayer-hls-startup-optimization/</id>
+    <published>2021-09-17T00:00:00Z</published>
+    <updated>2021-09-17T00:00:00Z</updated>
+    <summary>在一个视频 App 里优化 AVPlayer 起播：拆解 HLS 首帧链路，调整缓冲与等待策略，提前创建 AVURLAsset，并把首帧和卡顿埋点做准。</summary>
+    <content type="html">&lt;p&gt;在一个视频 App 里，&quot;点进去多久能看到画面&quot;几乎是用户感知最强的指标。最近一段时间我在做播放页的起播优化，播放器用的是系统 AVPlayer，片源以 HLS 为主。一开始大家的直觉都是&quot;调参数&quot;，网上能搜到的也多是把某个属性设成某个值。但真正动手之后发现，不先把首帧耗时拆成几段、每段都量准，调参数基本是在碰运气。这篇记录一下拆解方法、几个真正有效的手段，以及埋点上踩过的坑。&lt;/p&gt;
+
+&lt;h2&gt;一、首帧到底花在哪&lt;/h2&gt;
+&lt;p&gt;从用户点击到画面出现，HLS 起播大致要经过这几步：&lt;/p&gt;
+&lt;ol&gt;
+&lt;li&gt;业务层请求播放地址（鉴权、选清晰度），这一段完全在我们自己的代码里；&lt;/li&gt;
+&lt;li&gt;AVPlayer 拉 master playlist，解析出各个码率的 variant；&lt;/li&gt;
+&lt;li&gt;选一个 variant，再拉它的 media playlist；&lt;/li&gt;
+&lt;li&gt;拉第一个（通常是头几个）分片，TS 或 fMP4；&lt;/li&gt;
+&lt;li&gt;解码、上屏，&lt;code&gt;AVPlayerLayer&lt;/code&gt; 变为可显示。&lt;/li&gt;
+&lt;/ol&gt;
+&lt;p&gt;第 2 到 4 步每一步都是一次串行的 HTTP 请求，如果播放地址的域名还没建立过连接，前面还要叠加 DNS、TCP 和 TLS。所以 HLS 天然比单文件 MP4 多两个往返。我们最后在线上把首帧拆成&quot;业务取地址&quot;&quot;播放器准备（到 readyToPlay）&quot;&quot;首帧上屏&quot;三段，结果很明确：业务取地址和播放器准备这两段的波动远大于解码上屏，优化重点应该放在&quot;提前做&quot;和&quot;少等&quot;上，而不是解码。&lt;/p&gt;
+
+&lt;h2&gt;二、少等：automaticallyWaitsToMinimizeStalling&lt;/h2&gt;
+&lt;p&gt;iOS 10 开始，AVPlayer 有了 &lt;code&gt;automaticallyWaitsToMinimizeStalling&lt;/code&gt;，对 iOS 10 及以上链接的 App 默认是 &lt;code&gt;true&lt;/code&gt;。它的含义是：调用 &lt;code&gt;play()&lt;/code&gt; 之后，播放器会自己评估网络和缓冲情况，认为&quot;大概率能连续播下去&quot;时才真正开始走。这对长视频很合理，代价是起播会多等一段缓冲。&lt;/p&gt;
+&lt;p&gt;设成 &lt;code&gt;false&lt;/code&gt; 之后，只要有可播的数据就会尽快开始，起播明显变快，但网络差时更容易起播后马上卡住。我们的做法是按场景区分：短视频、预览类场景设为 &lt;code&gt;false&lt;/code&gt;，追求秒开；长视频正片保留默认，宁可多等一点也不要开头就卡。另外配合 &lt;code&gt;timeControlStatus&lt;/code&gt; 和 &lt;code&gt;reasonForWaitingToPlay&lt;/code&gt; 观察播放器到底在等什么，这两个也是 iOS 10 加入的，比以前只看 &lt;code&gt;rate&lt;/code&gt; 准确得多。&lt;/p&gt;
+&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;swift&lt;/span&gt;&lt;code class=&quot;language-swift&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; makePlayer(&lt;span class=&quot;tk-k&quot;&gt;for&lt;/span&gt; item: &lt;span class=&quot;tk-t&quot;&gt;AVPlayerItem&lt;/span&gt;, preferFastStart: &lt;span class=&quot;tk-t&quot;&gt;Bool&lt;/span&gt;) -&amp;gt; &lt;span class=&quot;tk-t&quot;&gt;AVPlayer&lt;/span&gt; {
+    &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; player = &lt;span class=&quot;tk-t&quot;&gt;AVPlayer&lt;/span&gt;(playerItem: item)
+    player.automaticallyWaitsToMinimizeStalling = !preferFastStart
+
+    &lt;span class=&quot;tk-c&quot;&gt;// 起播阶段限制峰值码率，让播放器先用低码率出画面&lt;/span&gt;
+    item.preferredPeakBitRate = preferFastStart ? 800_000 : &lt;span class=&quot;tk-n&quot;&gt;0&lt;/span&gt;
+    &lt;span class=&quot;tk-c&quot;&gt;// 0 表示交给系统决定；这里只是限制向前缓冲的上限&lt;/span&gt;
+    item.preferredForwardBufferDuration = preferFastStart ? &lt;span class=&quot;tk-n&quot;&gt;5&lt;/span&gt; : &lt;span class=&quot;tk-n&quot;&gt;0&lt;/span&gt;
+    &lt;span class=&quot;tk-k&quot;&gt;return&lt;/span&gt; player
+}
+&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;关于 &lt;code&gt;preferredForwardBufferDuration&lt;/code&gt; 要说清楚：它控制的是播放过程中向前缓冲多少秒，主要影响流量和内存，不是&quot;起播前最少缓冲多少&quot;。我最初以为把它调小就能更快起播，实测效果并不稳定。真正对起播有帮助的是上面的等待策略，以及 HLS 本身的初始码率选择：按 Apple 的 HLS 编写规范，客户端起播时会选 master playlist 里列出的第一个 variant，所以让服务端把一个中低码率放在第一位，比客户端做任何事都有效。&lt;code&gt;preferredPeakBitRate&lt;/code&gt; 可以在起播阶段作为兜底，首帧出来后再放开为 0。&lt;/p&gt;
+
+&lt;h2&gt;三、提前做：预创建 AVURLAsset&lt;/h2&gt;
+&lt;p&gt;既然 master playlist 和 media playlist 的请求是串行的，那就把它们挪到用户点击之前。列表页里，卡片停留在屏幕中央一段时间后，我们就把播放地址拿下来，创建 &lt;code&gt;AVURLAsset&lt;/code&gt; 并调用 &lt;code&gt;loadValuesAsynchronously(forKeys:)&lt;/code&gt; 加载 &lt;code&gt;playable&lt;/code&gt; 等属性。对 HLS 来说，加载这些属性会触发 playlist 的请求和解析。用户真正点进来时，直接拿这个已经加载好的 asset 创建 &lt;code&gt;AVPlayerItem&lt;/code&gt;，播放器准备阶段就短了一截。&lt;/p&gt;
+&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;swift&lt;/span&gt;&lt;code class=&quot;language-swift&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;final&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;class&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;AssetPreloader&lt;/span&gt; {
+    &lt;span class=&quot;tk-k&quot;&gt;private&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;var&lt;/span&gt; assets: [&lt;span class=&quot;tk-t&quot;&gt;URL&lt;/span&gt;: &lt;span class=&quot;tk-t&quot;&gt;AVURLAsset&lt;/span&gt;] = [:]
+    &lt;span class=&quot;tk-k&quot;&gt;private&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; lock = &lt;span class=&quot;tk-t&quot;&gt;NSLock&lt;/span&gt;()
+    &lt;span class=&quot;tk-k&quot;&gt;private&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; keys = [&lt;span class=&quot;tk-s&quot;&gt;&quot;playable&quot;&lt;/span&gt;, &lt;span class=&quot;tk-s&quot;&gt;&quot;duration&quot;&lt;/span&gt;]
+
+    &lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; preload(_ url: &lt;span class=&quot;tk-t&quot;&gt;URL&lt;/span&gt;) {
+        lock.lock(); &lt;span class=&quot;tk-k&quot;&gt;defer&lt;/span&gt; { lock.unlock() }
+        &lt;span class=&quot;tk-k&quot;&gt;guard&lt;/span&gt; assets[url] == &lt;span class=&quot;tk-k&quot;&gt;nil&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;else&lt;/span&gt; { &lt;span class=&quot;tk-k&quot;&gt;return&lt;/span&gt; }
+        &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; asset = &lt;span class=&quot;tk-t&quot;&gt;AVURLAsset&lt;/span&gt;(url: url)
+        assets[url] = asset
+        asset.loadValuesAsynchronously(forKeys: keys) { [&lt;span class=&quot;tk-k&quot;&gt;weak&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;] &lt;span class=&quot;tk-k&quot;&gt;in&lt;/span&gt;
+            &lt;span class=&quot;tk-k&quot;&gt;var&lt;/span&gt; error: &lt;span class=&quot;tk-t&quot;&gt;NSError&lt;/span&gt;?
+            &lt;span class=&quot;tk-k&quot;&gt;if&lt;/span&gt; asset.statusOfValue(forKey: &lt;span class=&quot;tk-s&quot;&gt;&quot;playable&quot;&lt;/span&gt;, error: &amp;amp;error) != .loaded {
+                &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;?.remove(url)   &lt;span class=&quot;tk-c&quot;&gt;// 失败就丢掉，正式播放时重新走一遍&lt;/span&gt;
+            }
+        }
+    }
+
+    &lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; takeItem(&lt;span class=&quot;tk-k&quot;&gt;for&lt;/span&gt; url: &lt;span class=&quot;tk-t&quot;&gt;URL&lt;/span&gt;) -&amp;gt; &lt;span class=&quot;tk-t&quot;&gt;AVPlayerItem&lt;/span&gt; {
+        lock.lock(); &lt;span class=&quot;tk-k&quot;&gt;defer&lt;/span&gt; { lock.unlock() }
+        &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; asset = assets.removeValue(forKey: url) ?? &lt;span class=&quot;tk-t&quot;&gt;AVURLAsset&lt;/span&gt;(url: url)
+        &lt;span class=&quot;tk-k&quot;&gt;return&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;AVPlayerItem&lt;/span&gt;(asset: asset, automaticallyLoadedAssetKeys: keys)
+    }
+
+    &lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; cancelAll() {
+        lock.lock(); &lt;span class=&quot;tk-k&quot;&gt;defer&lt;/span&gt; { lock.unlock() }
+        assets.values.forEach { $&lt;span class=&quot;tk-n&quot;&gt;0&lt;/span&gt;.cancelLoading() }
+        assets.removeAll()
+    }
+
+    &lt;span class=&quot;tk-k&quot;&gt;private&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; remove(_ url: &lt;span class=&quot;tk-t&quot;&gt;URL&lt;/span&gt;) {
+        lock.lock(); &lt;span class=&quot;tk-k&quot;&gt;defer&lt;/span&gt; { lock.unlock() }
+        assets[url] = &lt;span class=&quot;tk-k&quot;&gt;nil&lt;/span&gt;
+    }
+}
+&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;这里有几个约束：同时预加载的数量要限制，我们只对屏幕中央停留超过一个阈值的卡片做，最多保留两三个；列表快速滑动时要 &lt;code&gt;cancelLoading()&lt;/code&gt;，否则后台会积压一堆没用的 playlist 请求；playlist 里的分片地址如果带有时效签名，预加载太早反而会在播放时过期，预加载的有效期要比签名有效期短。&lt;/p&gt;
+
+&lt;h2&gt;四、埋点：首帧和卡顿要量对&lt;/h2&gt;
+&lt;p&gt;优化做到一半我们才发现，原来的首帧埋点本身就不准：它取的是 &lt;code&gt;AVPlayerItem.status&lt;/code&gt; 变成 &lt;code&gt;readyToPlay&lt;/code&gt; 的时间。&lt;code&gt;readyToPlay&lt;/code&gt; 只代表&quot;可以播了&quot;，离画面真正上屏还有一段。后来改成观察 &lt;code&gt;AVPlayerLayer.isReadyForDisplay&lt;/code&gt;，它变为 &lt;code&gt;true&lt;/code&gt; 说明第一帧已经可以显示，更接近用户的感受。卡顿则用 &lt;code&gt;timeControlStatus&lt;/code&gt; 从 &lt;code&gt;playing&lt;/code&gt; 进入 &lt;code&gt;waitingToPlayAtSpecifiedRate&lt;/code&gt; 来计次，同时记录 &lt;code&gt;reasonForWaitingToPlay&lt;/code&gt;，区分是缓冲不足还是别的原因。&lt;/p&gt;
+&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;swift&lt;/span&gt;&lt;code class=&quot;language-swift&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;final&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;class&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;PlaybackMetrics&lt;/span&gt; {
+    &lt;span class=&quot;tk-k&quot;&gt;private&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;var&lt;/span&gt; observations: [&lt;span class=&quot;tk-t&quot;&gt;NSKeyValueObservation&lt;/span&gt;] = []
+    &lt;span class=&quot;tk-k&quot;&gt;private&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;var&lt;/span&gt; tapTime: &lt;span class=&quot;tk-t&quot;&gt;CFTimeInterval&lt;/span&gt; = &lt;span class=&quot;tk-n&quot;&gt;0&lt;/span&gt;
+    &lt;span class=&quot;tk-k&quot;&gt;private&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;var&lt;/span&gt; stallStart: &lt;span class=&quot;tk-t&quot;&gt;CFTimeInterval&lt;/span&gt;?
+    &lt;span class=&quot;tk-k&quot;&gt;private&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;var&lt;/span&gt; firstFrameShown = &lt;span class=&quot;tk-k&quot;&gt;false&lt;/span&gt;
+
+    &lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; start(player: &lt;span class=&quot;tk-t&quot;&gt;AVPlayer&lt;/span&gt;, layer: &lt;span class=&quot;tk-t&quot;&gt;AVPlayerLayer&lt;/span&gt;, tapTime: &lt;span class=&quot;tk-t&quot;&gt;CFTimeInterval&lt;/span&gt;) {
+        &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;.tapTime = tapTime
+        observations.append(layer.observe(\.isReadyForDisplay, options: [.new]) { [&lt;span class=&quot;tk-k&quot;&gt;weak&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;] l, _ &lt;span class=&quot;tk-k&quot;&gt;in&lt;/span&gt;
+            &lt;span class=&quot;tk-k&quot;&gt;guard&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt; = &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;, l.isReadyForDisplay, !&lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;.firstFrameShown &lt;span class=&quot;tk-k&quot;&gt;else&lt;/span&gt; { &lt;span class=&quot;tk-k&quot;&gt;return&lt;/span&gt; }
+            &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;.firstFrameShown = &lt;span class=&quot;tk-k&quot;&gt;true&lt;/span&gt;
+            &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;.report(&lt;span class=&quot;tk-s&quot;&gt;&quot;first_frame&quot;&lt;/span&gt;, ms: (&lt;span class=&quot;tk-t&quot;&gt;CACurrentMediaTime&lt;/span&gt;() - &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;.tapTime) * &lt;span class=&quot;tk-n&quot;&gt;1000&lt;/span&gt;)
+        })
+        observations.append(player.observe(\.timeControlStatus, options: [.new]) { [&lt;span class=&quot;tk-k&quot;&gt;weak&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;] p, _ &lt;span class=&quot;tk-k&quot;&gt;in&lt;/span&gt;
+            &lt;span class=&quot;tk-c&quot;&gt;// 首帧出来之前的等待算起播，不算卡顿&lt;/span&gt;
+            &lt;span class=&quot;tk-k&quot;&gt;guard&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt; = &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;, &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;.firstFrameShown &lt;span class=&quot;tk-k&quot;&gt;else&lt;/span&gt; { &lt;span class=&quot;tk-k&quot;&gt;return&lt;/span&gt; }
+            &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; now = &lt;span class=&quot;tk-t&quot;&gt;CACurrentMediaTime&lt;/span&gt;()
+            &lt;span class=&quot;tk-k&quot;&gt;switch&lt;/span&gt; p.timeControlStatus {
+            &lt;span class=&quot;tk-k&quot;&gt;case&lt;/span&gt; .waitingToPlayAtSpecifiedRate:
+                &lt;span class=&quot;tk-k&quot;&gt;if&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;.stallStart == &lt;span class=&quot;tk-k&quot;&gt;nil&lt;/span&gt; { &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;.stallStart = now }
+            &lt;span class=&quot;tk-k&quot;&gt;case&lt;/span&gt; .playing:
+                &lt;span class=&quot;tk-k&quot;&gt;if&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; s = &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;.stallStart {
+                    &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;.report(&lt;span class=&quot;tk-s&quot;&gt;&quot;stall&quot;&lt;/span&gt;, ms: (now - s) * &lt;span class=&quot;tk-n&quot;&gt;1000&lt;/span&gt;,
+                                extra: p.reasonForWaitingToPlay?.rawValue)
+                    &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;.stallStart = &lt;span class=&quot;tk-k&quot;&gt;nil&lt;/span&gt;
+                }
+            &lt;span class=&quot;tk-k&quot;&gt;default&lt;/span&gt;: &lt;span class=&quot;tk-k&quot;&gt;break&lt;/span&gt;
+            }
+        })
+    }
+
+    &lt;span class=&quot;tk-k&quot;&gt;private&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; report(_ name: &lt;span class=&quot;tk-t&quot;&gt;String&lt;/span&gt;, ms: &lt;span class=&quot;tk-t&quot;&gt;Double&lt;/span&gt;, extra: &lt;span class=&quot;tk-t&quot;&gt;String&lt;/span&gt;? = &lt;span class=&quot;tk-k&quot;&gt;nil&lt;/span&gt;) {
+        &lt;span class=&quot;tk-c&quot;&gt;// 上报到埋点系统&lt;/span&gt;
+    }
+}
+&lt;/code&gt;&lt;/pre&gt;
+&lt;p&gt;这段代码有两个要注意的地方。第一，起播前的那次 &lt;code&gt;waitingToPlayAtSpecifiedRate&lt;/code&gt; 不能算卡顿，所以用 &lt;code&gt;firstFrameShown&lt;/code&gt; 挡住，首帧出来之后才开始计卡顿，否则起播慢会被重复统计成卡顿。第二，用户主动拖动进度条后的等待也要单独区分，我们在 seek 时打一个标记，seek 完成前的等待单独记为&quot;拖动加载&quot;。&lt;/p&gt;
+&lt;p&gt;除了自己埋点，&lt;code&gt;AVPlayerItem.accessLog()&lt;/code&gt; 也很有价值。每次收到 &lt;code&gt;AVPlayerItemNewAccessLogEntry&lt;/code&gt; 通知时读最后一条事件，里面有 &lt;code&gt;startupTime&lt;/code&gt;、&lt;code&gt;numberOfStalls&lt;/code&gt;、&lt;code&gt;indicatedBitrate&lt;/code&gt;、&lt;code&gt;observedBitrate&lt;/code&gt; 等字段。我们把它和自己的首帧数据一起上报，可以看出起播慢是网络带宽问题，还是码率选得太高。&lt;/p&gt;
+
+&lt;h2&gt;五、别忽略业务层和页面本身&lt;/h2&gt;
+&lt;p&gt;拆完数据之后，有一段耗时很容易被忽略：从点击到播放器真正拿到地址之间，我们自己的代码做了什么。原来的流程是点击、push 播放页、&lt;code&gt;viewDidLoad&lt;/code&gt; 里请求播放地址、拿到地址后创建播放器，几步完全串行，转场动画的几百毫秒被白白浪费了。改成点击的同时发起取地址请求，和转场动画并行；如果列表页已经预取过地址，就直接复用。播放器和 &lt;code&gt;AVPlayerLayer&lt;/code&gt; 也提前在转场开始前创建好，页面出现时只需要把 layer 挂上去。&lt;/p&gt;
+&lt;p&gt;另一个改善体验的做法是封面图占位：播放区域先显示列表页已经加载过的封面图，等 &lt;code&gt;isReadyForDisplay&lt;/code&gt; 变为 &lt;code&gt;true&lt;/code&gt; 再淡出封面。实际耗时并没有变，但用户看到的是&quot;画面已经在那里，马上就动&quot;，而不是一块黑屏加一个菊花，主观感受差别很大。需要注意封面图和视频首帧的画面比例要一致，否则切换时会跳一下。&lt;/p&gt;
+&lt;p&gt;续播也要单独处理。从上次看到的位置继续播放时，播放器需要请求对应时间点的分片，而不是第一个分片，再加上 seek 本身的开销，续播的首帧通常比从头播慢。我们在埋点里把&quot;从头播&quot;和&quot;续播&quot;分成两个维度，否则续播比例一变化，整体首帧数据就跟着波动，很难判断优化有没有效果。同理，首次安装、冷启动后第一次播放和后续播放也分开统计，因为冷启动时网络连接都是新建的，耗时天然更长。&lt;/p&gt;
+
+&lt;h2&gt;小结&lt;/h2&gt;
+&lt;p&gt;回头看，起播优化真正起作用的就三件事：先把首帧拆成几段并量准，知道时间花在哪；能提前做的提前做，比如预取播放地址、预创建 asset；能少等的少等，按场景决定是否等缓冲，并让起播码率不要太高。调整 &lt;code&gt;preferredForwardBufferDuration&lt;/code&gt; 这类参数只是锦上添花。最后提醒一点，每改一个策略都要按场景分开看数据，短视频秒开和长视频不卡，往往是需要在两者之间取舍的。&lt;/p&gt;</content>
+  </entry>
+  <entry>
+    <title>在超大 App 里做业务插件：播放页周边模块的解耦方式</title>
     <link href="https://harrishan.github.io/2021/07/16/ios-business-plugin-decoupling/"/>
     <id>https://harrishan.github.io/2021/07/16/ios-business-plugin-decoupling/</id>
     <published>2021-07-16T00:00:00Z</published>
     <updated>2021-07-16T00:00:00Z</updated>
-    <summary>在一个体量很大的主 App 里接入电商业务插件：协议注册、路由、启动期按需初始化、二进制化与编译提速的做法和踩过的坑。</summary>
-    <content type="html">&lt;p&gt;这几个月在做的事情，是把一套电商能力以&quot;插件&quot;的形式放进一个已经非常庞大的主 App 里。主工程由很多业务 Pod 组成，代码量很大，任何一个业务团队都不可能也不应该去改主工程的启动流程、首页结构或者别人的模块。电商这边要做到的是：我们自己的代码可以独立开发、独立编译、独立出包，主工程只需要在 Podfile 里多一行依赖，就能把商品详情、购物车、下单这些页面接进来。&lt;/p&gt;
+    <summary>在一个体量很大的视频 App 里，把播放页周边的互动、推荐卡片等业务做成插件：协议注册、路由、启动期按需初始化、二进制化与编译提速的做法和坑。</summary>
+    <content type="html">&lt;p&gt;这几个月在做的事情，是把播放页周边的一批业务能力以&quot;插件&quot;的形式放进一个已经非常庞大的视频 App 里。播放页是整个 App 最核心、改动最敏感的地方：播放器内核、控制层、手势、弹幕各有归属，而围绕它的业务——互动玩法（投票、答题、浮层活动）、相关推荐卡片、播放结束后的接续面板——迭代频率远高于播放器本身。主工程由很多业务 Pod 组成，任何一个业务团队都不可能也不应该去改主工程的启动流程、播放页结构或者别人的模块。我们要做到的是：插件代码可以独立开发、独立编译、独立出包，主工程只需要在 Podfile 里多一行依赖，播放页只暴露几个挂载点，插件就能把自己的浮层和页面接进来。&lt;/p&gt;
 &lt;p&gt;这篇把我们落地下来的几件事记一下：模块之间怎么互相调用、页面怎么跳转、启动时怎么不拖慢主 App、以及怎么让编译时间不再随业务一起膨胀。&lt;/p&gt;
 
 &lt;h2&gt;一、模块间调用：协议 + 注册表，而不是直接 import&lt;/h2&gt;
-&lt;p&gt;最开始最直觉的写法是：主 App 要展示一个&quot;商品卡片&quot;，就直接 &lt;code&gt;#import &quot;ECGoodsCardView.h&quot;&lt;/code&gt;。这样一来主工程就编译期依赖了电商的头文件，电商一改接口，所有引用方都要跟着重编，更糟的是循环依赖会慢慢长出来——电商要用登录，登录模块又想展示一个电商入口。&lt;/p&gt;
+&lt;p&gt;最开始最直觉的写法是：播放页要展示一张&quot;推荐卡片&quot;，就直接 &lt;code&gt;#import &quot;PLRecommendCardView.h&quot;&lt;/code&gt;。这样一来播放页就编译期依赖了插件的头文件，插件一改接口，所有引用方都要跟着重编，更糟的是循环依赖会慢慢长出来——互动插件要用登录，登录模块又想在登录成功页展示一个互动活动入口。&lt;/p&gt;
 &lt;p&gt;我们的做法是把&quot;能力&quot;抽成协议，放在一个极薄的接口 Pod（只有头文件，没有实现）里。调用方只依赖接口 Pod，实现方在自己的 Pod 里注册&quot;这个协议由哪个类实现&quot;，运行时通过一个注册表去查。这个思路和 BeeHive 之类开源方案一致，区别在于注册时机怎么做。&lt;/p&gt;
 &lt;p&gt;注册最省事的是在 &lt;code&gt;+load&lt;/code&gt; 里写，但 &lt;code&gt;+load&lt;/code&gt; 在 main 之前执行、串行、不可控，模块一多就成了启动耗时的大头，而且很难统计是谁拖慢的。我们换成了把注册信息写进 Mach-O 的自定义 section：编译期把&quot;协议名 → 类名&quot;的字符串放进 &lt;code&gt;__DATA&lt;/code&gt; 段，启动后在合适的时机一次性读出来，这一步只是读内存，不执行任何业务代码。&lt;/p&gt;
-&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;objc&lt;/span&gt;&lt;code class=&quot;language-objc&quot;&gt;&lt;span class=&quot;tk-c&quot;&gt;// ECServiceRegister.h&lt;/span&gt;
-#define EC_SECTION_NAME &quot;__ec_services&quot;
+&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;objc&lt;/span&gt;&lt;code class=&quot;language-objc&quot;&gt;&lt;span class=&quot;tk-c&quot;&gt;// PLServiceRegister.h&lt;/span&gt;
+#define PL_SECTION_NAME &quot;__pl_services&quot;
 
-#define EC_REGISTER_SERVICE(protocolName, className) \
-    __attribute__((used, section(&lt;span class=&quot;tk-s&quot;&gt;&quot;__DATA,&quot;&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;EC_SECTION_NAME&lt;/span&gt;))) \
-    &lt;span class=&quot;tk-k&quot;&gt;static&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;const&lt;/span&gt; char *__ec_service_##className = \
+#define PL_REGISTER_SERVICE(protocolName, className) \
+    __attribute__((used, section(&lt;span class=&quot;tk-s&quot;&gt;&quot;__DATA,&quot;&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;PL_SECTION_NAME&lt;/span&gt;))) \
+    &lt;span class=&quot;tk-k&quot;&gt;static&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;const&lt;/span&gt; char *__pl_service_##className = \
         #protocolName &quot;|&quot; #className;
 
 &lt;span class=&quot;tk-c&quot;&gt;// 在实现方的 .m 里一行完成注册&lt;/span&gt;
-&lt;span class=&quot;tk-t&quot;&gt;EC_REGISTER_SERVICE&lt;/span&gt;(&lt;span class=&quot;tk-t&quot;&gt;ECCartService&lt;/span&gt;, &lt;span class=&quot;tk-t&quot;&gt;ECCartServiceImpl&lt;/span&gt;)
+&lt;span class=&quot;tk-t&quot;&gt;PL_REGISTER_SERVICE&lt;/span&gt;(&lt;span class=&quot;tk-t&quot;&gt;PLInteractService&lt;/span&gt;, &lt;span class=&quot;tk-t&quot;&gt;PLInteractServiceImpl&lt;/span&gt;)
 &lt;/code&gt;&lt;/pre&gt;
 &lt;p&gt;读取的时候用 &lt;code&gt;getsectiondata&lt;/code&gt; 遍历已加载的镜像。这里要注意：如果业务 Pod 打成动态库，注册信息会分散在不同的 image 里，所以不能只读主可执行文件。&lt;/p&gt;
 &lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;objc&lt;/span&gt;&lt;code class=&quot;language-objc&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;#include&lt;/span&gt; &amp;lt;mach-o/dyld.h&amp;gt;
 &lt;span class=&quot;tk-k&quot;&gt;#include&lt;/span&gt; &amp;lt;mach-o/getsect.h&amp;gt;
 
-&lt;span class=&quot;tk-k&quot;&gt;static&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;void&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;ECReadServices&lt;/span&gt;(&lt;span class=&quot;tk-k&quot;&gt;const&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;struct&lt;/span&gt; mach_header *mh, intptr_t slide) {
+&lt;span class=&quot;tk-k&quot;&gt;static&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;void&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;PLReadServices&lt;/span&gt;(&lt;span class=&quot;tk-k&quot;&gt;const&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;struct&lt;/span&gt; mach_header *mh, intptr_t slide) {
     unsigned long size = &lt;span class=&quot;tk-n&quot;&gt;0&lt;/span&gt;;
     &lt;span class=&quot;tk-k&quot;&gt;const&lt;/span&gt; char **entries = (&lt;span class=&quot;tk-k&quot;&gt;const&lt;/span&gt; char **)getsectiondata(
-        (&lt;span class=&quot;tk-k&quot;&gt;const&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;struct&lt;/span&gt; mach_header_64 *)mh, &lt;span class=&quot;tk-s&quot;&gt;&quot;__DATA&quot;&lt;/span&gt;, &lt;span class=&quot;tk-t&quot;&gt;EC_SECTION_NAME&lt;/span&gt;, &amp;amp;size);
+        (&lt;span class=&quot;tk-k&quot;&gt;const&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;struct&lt;/span&gt; mach_header_64 *)mh, &lt;span class=&quot;tk-s&quot;&gt;&quot;__DATA&quot;&lt;/span&gt;, &lt;span class=&quot;tk-t&quot;&gt;PL_SECTION_NAME&lt;/span&gt;, &amp;amp;size);
     &lt;span class=&quot;tk-k&quot;&gt;if&lt;/span&gt; (entries == &lt;span class=&quot;tk-k&quot;&gt;NULL&lt;/span&gt;) &lt;span class=&quot;tk-k&quot;&gt;return&lt;/span&gt;;
 
     unsigned long count = size / sizeof(&lt;span class=&quot;tk-k&quot;&gt;const&lt;/span&gt; char *);
@@ -1550,17 +1824,17 @@ release:
         &lt;span class=&quot;tk-t&quot;&gt;NSString&lt;/span&gt; *pair = [&lt;span class=&quot;tk-t&quot;&gt;NSString&lt;/span&gt; stringWithUTF8String:entries[i]];
         &lt;span class=&quot;tk-t&quot;&gt;NSArray&lt;/span&gt;&amp;lt;&lt;span class=&quot;tk-t&quot;&gt;NSString&lt;/span&gt; *&amp;gt; *parts = [pair componentsSeparatedByString:@&lt;span class=&quot;tk-s&quot;&gt;&quot;|&quot;&lt;/span&gt;];
         &lt;span class=&quot;tk-k&quot;&gt;if&lt;/span&gt; (parts.count != &lt;span class=&quot;tk-n&quot;&gt;2&lt;/span&gt;) continue;
-        [[&lt;span class=&quot;tk-t&quot;&gt;ECServiceCenter&lt;/span&gt; shared] bindProtocolName:parts[&lt;span class=&quot;tk-n&quot;&gt;0&lt;/span&gt;]
+        [[&lt;span class=&quot;tk-t&quot;&gt;PLServiceCenter&lt;/span&gt; shared] bindProtocolName:parts[&lt;span class=&quot;tk-n&quot;&gt;0&lt;/span&gt;]
                                          className:parts[&lt;span class=&quot;tk-n&quot;&gt;1&lt;/span&gt;]];
     }
 }
 
-&lt;span class=&quot;tk-k&quot;&gt;void&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;ECServiceCenterBootstrap&lt;/span&gt;(&lt;span class=&quot;tk-k&quot;&gt;void&lt;/span&gt;) {
+&lt;span class=&quot;tk-k&quot;&gt;void&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;PLServiceCenterBootstrap&lt;/span&gt;(&lt;span class=&quot;tk-k&quot;&gt;void&lt;/span&gt;) {
     &lt;span class=&quot;tk-c&quot;&gt;// 对已加载和之后加载的 image 都会回调&lt;/span&gt;
-    _dyld_register_func_for_add_image(&lt;span class=&quot;tk-t&quot;&gt;ECReadServices&lt;/span&gt;);
+    _dyld_register_func_for_add_image(&lt;span class=&quot;tk-t&quot;&gt;PLReadServices&lt;/span&gt;);
 }
 &lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;注册表里只存字符串，真正 &lt;code&gt;NSClassFromString&lt;/code&gt; 和创建实例要等到第一次 &lt;code&gt;[ECServiceCenter serviceFor:@protocol(ECCartService)]&lt;/code&gt; 时才做，用一个加锁的字典缓存单例。这样&quot;注册&quot;和&quot;初始化&quot;彻底分开了。&lt;/p&gt;
+&lt;p&gt;注册表里只存字符串，真正 &lt;code&gt;NSClassFromString&lt;/code&gt; 和创建实例要等到第一次 &lt;code&gt;[PLServiceCenter serviceFor:@protocol(PLInteractService)]&lt;/code&gt; 时才做，用一个加锁的字典缓存单例。这样&quot;注册&quot;和&quot;初始化&quot;彻底分开了。播放页那边只认识挂载点协议：播放器状态变化（开始、暂停、进度到达某个时间点、播放结束）通过一个事件总线广播，插件按需订阅，自己决定要不要在某个时间点弹出互动浮层，播放页不需要知道有哪些插件存在。&lt;/p&gt;
 &lt;p&gt;几个坑：&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;section 名最长 16 个字符，超了编译器会直接报错，起名时别太长。&lt;/li&gt;
@@ -1571,9 +1845,9 @@ release:
 &lt;/ul&gt;
 
 &lt;h2&gt;二、页面跳转：URL 路由只做&quot;找页面&quot;这一件事&lt;/h2&gt;
-&lt;p&gt;页面级别的跳转我们用 URL 路由，原因很现实：运营配置、Push、H5 都只能给一个字符串。形式是 &lt;code&gt;scheme://ec/goods/detail?id=xxx&lt;/code&gt;，路由表同样通过上面的 section 机制注册，key 是 path，value 是一个实现了 &lt;code&gt;ECRoutable&lt;/code&gt; 协议的类名。&lt;/p&gt;
-&lt;p&gt;这里有个 Swift 特有的坑：注册宏只能写在 .m 里，而页面大多是 Swift 写的。Swift 类在运行时的名字带模块前缀（比如 &lt;code&gt;ECGoods.GoodsDetailViewController&lt;/code&gt;），直接写类名 &lt;code&gt;NSClassFromString&lt;/code&gt; 会返回 nil。我们统一给可路由的 Swift 页面加 &lt;code&gt;@objc(ECGoodsDetailViewController)&lt;/code&gt; 指定一个不带模块名的 ObjC 名字，注册时写这个名字，查表后再用 &lt;code&gt;as? ECRoutable.Type&lt;/code&gt; 转成协议类型。&lt;/p&gt;
-&lt;p&gt;我给自己定的规则是：路由只负责&quot;根据 URL 构造出一个 ViewController&quot;，不负责&quot;怎么展示&quot;。push 还是 present、要不要先登录、要不要加转场动画，由调用方或一个统一的拦截器决定。早期我们把登录检查写在每个页面的路由处理里，结果同一个逻辑出现了十几份，改一次登录态判断要全局搜索。&lt;/p&gt;
+&lt;p&gt;页面级别的跳转我们用 URL 路由，原因很现实：运营配置、Push、H5 都只能给一个字符串。形式是 &lt;code&gt;scheme://pl/interact/detail?id=xxx&lt;/code&gt;，路由表同样通过上面的 section 机制注册，key 是 path，value 是一个实现了 &lt;code&gt;PLRoutable&lt;/code&gt; 协议的类名。&lt;/p&gt;
+&lt;p&gt;这里有个 Swift 特有的坑：注册宏只能写在 .m 里，而页面大多是 Swift 写的。Swift 类在运行时的名字带模块前缀（比如 &lt;code&gt;PLInteract.InteractDetailViewController&lt;/code&gt;），直接写类名 &lt;code&gt;NSClassFromString&lt;/code&gt; 会返回 nil。我们统一给可路由的 Swift 页面加 &lt;code&gt;@objc(PLInteractDetailViewController)&lt;/code&gt; 指定一个不带模块名的 ObjC 名字，注册时写这个名字，查表后再用 &lt;code&gt;as? PLRoutable.Type&lt;/code&gt; 转成协议类型。&lt;/p&gt;
+&lt;p&gt;我给自己定的规则是：路由只负责&quot;根据 URL 构造出一个 ViewController&quot;，不负责&quot;怎么展示&quot;。push 还是 present、要不要先登录、要不要先暂停当前播放、要不要加转场动画，由调用方或一个统一的拦截器决定。早期我们把登录检查写在每个页面的路由处理里，结果同一个逻辑出现了十几份，改一次登录态判断要全局搜索。&lt;/p&gt;
 &lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;swift&lt;/span&gt;&lt;code class=&quot;language-swift&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;extension&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;URL&lt;/span&gt; {
     &lt;span class=&quot;tk-k&quot;&gt;var&lt;/span&gt; queryParameters: [&lt;span class=&quot;tk-t&quot;&gt;String&lt;/span&gt;: &lt;span class=&quot;tk-t&quot;&gt;String&lt;/span&gt;] {
         &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; items = &lt;span class=&quot;tk-t&quot;&gt;URLComponents&lt;/span&gt;(url: &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;, resolvingAgainstBaseURL: &lt;span class=&quot;tk-k&quot;&gt;false&lt;/span&gt;)?.queryItems ?? []
@@ -1581,23 +1855,23 @@ release:
     }
 }
 
-&lt;span class=&quot;tk-k&quot;&gt;protocol&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;ECRoutable&lt;/span&gt;: &lt;span class=&quot;tk-t&quot;&gt;AnyObject&lt;/span&gt; {
+&lt;span class=&quot;tk-k&quot;&gt;protocol&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;PLRoutable&lt;/span&gt;: &lt;span class=&quot;tk-t&quot;&gt;AnyObject&lt;/span&gt; {
     &lt;span class=&quot;tk-k&quot;&gt;static&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; viewController(with params: [&lt;span class=&quot;tk-t&quot;&gt;String&lt;/span&gt;: &lt;span class=&quot;tk-t&quot;&gt;String&lt;/span&gt;]) -&amp;gt; &lt;span class=&quot;tk-t&quot;&gt;UIViewController&lt;/span&gt;?
 }
 
-&lt;span class=&quot;tk-k&quot;&gt;protocol&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;ECRouteInterceptor&lt;/span&gt; {
+&lt;span class=&quot;tk-k&quot;&gt;protocol&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;PLRouteInterceptor&lt;/span&gt; {
     &lt;span class=&quot;tk-c&quot;&gt;/// 返回 false 表示拦截，由拦截器自己处理后续（比如先弹登录）&lt;/span&gt;
     &lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; shouldContinue(_ url: &lt;span class=&quot;tk-t&quot;&gt;URL&lt;/span&gt;, completion: &lt;span class=&quot;tk-k&quot;&gt;@escaping&lt;/span&gt; (&lt;span class=&quot;tk-t&quot;&gt;Bool&lt;/span&gt;) -&amp;gt; &lt;span class=&quot;tk-t&quot;&gt;Void&lt;/span&gt;)
 }
 
-&lt;span class=&quot;tk-k&quot;&gt;final&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;class&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;ECRouter&lt;/span&gt; {
-    &lt;span class=&quot;tk-k&quot;&gt;static&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; shared = &lt;span class=&quot;tk-t&quot;&gt;ECRouter&lt;/span&gt;()
-    &lt;span class=&quot;tk-k&quot;&gt;private&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;var&lt;/span&gt; interceptors: [&lt;span class=&quot;tk-t&quot;&gt;ECRouteInterceptor&lt;/span&gt;] = []
+&lt;span class=&quot;tk-k&quot;&gt;final&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;class&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;PLRouter&lt;/span&gt; {
+    &lt;span class=&quot;tk-k&quot;&gt;static&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; shared = &lt;span class=&quot;tk-t&quot;&gt;PLRouter&lt;/span&gt;()
+    &lt;span class=&quot;tk-k&quot;&gt;private&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;var&lt;/span&gt; interceptors: [&lt;span class=&quot;tk-t&quot;&gt;PLRouteInterceptor&lt;/span&gt;] = []
 
     &lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;open&lt;/span&gt;(_ url: &lt;span class=&quot;tk-t&quot;&gt;URL&lt;/span&gt;, from source: &lt;span class=&quot;tk-t&quot;&gt;UIViewController&lt;/span&gt;) {
         runInterceptors(url, index: &lt;span class=&quot;tk-n&quot;&gt;0&lt;/span&gt;) { pass &lt;span class=&quot;tk-k&quot;&gt;in&lt;/span&gt;
             &lt;span class=&quot;tk-k&quot;&gt;guard&lt;/span&gt; pass,
-                  &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; cls = &lt;span class=&quot;tk-t&quot;&gt;ECRouteTable&lt;/span&gt;.shared.routableClass(&lt;span class=&quot;tk-k&quot;&gt;for&lt;/span&gt;: url.path),
+                  &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; cls = &lt;span class=&quot;tk-t&quot;&gt;PLRouteTable&lt;/span&gt;.shared.routableClass(&lt;span class=&quot;tk-k&quot;&gt;for&lt;/span&gt;: url.path),
                   &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; vc = cls.viewController(with: url.queryParameters) &lt;span class=&quot;tk-k&quot;&gt;else&lt;/span&gt; {
                 &lt;span class=&quot;tk-k&quot;&gt;return&lt;/span&gt;
             }
@@ -1615,19 +1889,19 @@ release:
     }
 }
 &lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;路由的参数一律是字符串，复杂对象（比如已经拿到的商品模型，想避免二次请求）不走 URL，而是通过协议服务传。混用这两套很容易，但边界要清楚：URL 是给&quot;外部能触达的入口&quot;用的，协议是给&quot;模块内部协作&quot;用的。&lt;/p&gt;
+&lt;p&gt;路由的参数一律是字符串，复杂对象（比如播放页已经拿到的视频信息模型，想避免二次请求）不走 URL，而是通过协议服务传。混用这两套很容易，但边界要清楚：URL 是给&quot;外部能触达的入口&quot;用的，协议是给&quot;模块内部协作&quot;用的。&lt;/p&gt;
 
 &lt;h2&gt;三、按需初始化：别在启动时做插件自己的事&lt;/h2&gt;
-&lt;p&gt;插件放进主 App 后最容易被挑战的就是启动耗时。我们约定电商插件在启动阶段只做两件事：读 section 注册表、注册一个首帧后的回调。SDK 初始化、缓存预热、埋点配置拉取，全都放到首页首帧渲染之后，并且是在用户第一次进入电商相关页面之前，按优先级分批在空闲时间执行。&lt;/p&gt;
-&lt;p&gt;实现上就是一个简单的任务队列：在主线程 RunLoop 的 &lt;code&gt;kCFRunLoopBeforeWaiting&lt;/code&gt; 时机，每次只取一个任务执行；如果用户直接点进了电商页面，就在路由拦截器里把剩下的任务同步跑完。这样&quot;按需&quot;既不会让启动变慢，也不会出现页面打开时依赖还没准备好的情况。&lt;/p&gt;
+&lt;p&gt;插件放进主 App 后最容易被挑战的就是启动耗时，对视频 App 来说还有一个同样敏感的指标：播放页的打开和起播速度。我们约定插件在启动阶段只做两件事：读 section 注册表、注册一个首帧后的回调。SDK 初始化、缓存预热、配置拉取，全都放到首页首帧渲染之后，并且是在用户第一次进入播放页之前，按优先级分批在空闲时间执行。进入播放页时，插件也必须等视频首帧出来之后再请求自己的数据、创建浮层视图，不能和起播抢网络和主线程。&lt;/p&gt;
+&lt;p&gt;实现上就是一个简单的任务队列：在主线程 RunLoop 的 &lt;code&gt;kCFRunLoopBeforeWaiting&lt;/code&gt; 时机，每次只取一个任务执行；如果用户直接点进了插件自己的页面，就在路由拦截器里把剩下的任务同步跑完。这样&quot;按需&quot;既不会让启动变慢，也不会出现页面打开时依赖还没准备好的情况。&lt;/p&gt;
 &lt;p&gt;资源方面，图片和配置文件都放在插件自己的 bundle 里，通过 &lt;code&gt;resource_bundles&lt;/code&gt; 打包，避免和主工程的资源同名覆盖。这个坑我们真的踩过：两个模块都有一张 &lt;code&gt;icon_close&lt;/code&gt;，用 &lt;code&gt;resources&lt;/code&gt; 方式时后拷贝的会覆盖先拷贝的，线上出现了错图。&lt;/p&gt;
 
 &lt;h2&gt;四、二进制化：让业务方不再编译我们的源码&lt;/h2&gt;
 &lt;p&gt;主工程全量编译一次要很久，其中有相当一部分是在重复编译根本没改过的 Pod。我们的做法是 CI 在每次打 tag 时把每个 Pod 编成静态 framework，上传到内部的二进制 spec 仓库；开发者本地用环境变量切换某个 Pod 是用源码还是二进制。&lt;/p&gt;
 &lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;ruby&lt;/span&gt;&lt;code class=&quot;language-ruby&quot;&gt;&lt;span class=&quot;tk-c&quot;&gt;# Podfile 片段&lt;/span&gt;
 &lt;span class=&quot;tk-c&quot;&gt;# 注意：Ruby 的 def 看不到外层局部变量，所以在方法里读环境变量&lt;/span&gt;
-&lt;span class=&quot;tk-k&quot;&gt;def&lt;/span&gt; ec_pod(name, version)
-  source_pods = (&lt;span class=&quot;tk-t&quot;&gt;ENV&lt;/span&gt;[&lt;span class=&quot;tk-s&quot;&gt;&#x27;EC_SOURCE_PODS&#x27;&lt;/span&gt;] || &lt;span class=&quot;tk-s&quot;&gt;&#x27;&#x27;&lt;/span&gt;).split(&lt;span class=&quot;tk-s&quot;&gt;&#x27;,&#x27;&lt;/span&gt;)
+&lt;span class=&quot;tk-k&quot;&gt;def&lt;/span&gt; pl_pod(name, version)
+  source_pods = (&lt;span class=&quot;tk-t&quot;&gt;ENV&lt;/span&gt;[&lt;span class=&quot;tk-s&quot;&gt;&#x27;PL_SOURCE_PODS&#x27;&lt;/span&gt;] || &lt;span class=&quot;tk-s&quot;&gt;&#x27;&#x27;&lt;/span&gt;).split(&lt;span class=&quot;tk-s&quot;&gt;&#x27;,&#x27;&lt;/span&gt;)
   &lt;span class=&quot;tk-k&quot;&gt;if&lt;/span&gt; source_pods.include?(name)
     pod name, :path =&amp;gt; &lt;span class=&quot;tk-s&quot;&gt;&quot;../#{name}&quot;&lt;/span&gt;
   &lt;span class=&quot;tk-k&quot;&gt;else&lt;/span&gt;
@@ -1635,11 +1909,11 @@ release:
   &lt;span class=&quot;tk-k&quot;&gt;end&lt;/span&gt;
 &lt;span class=&quot;tk-k&quot;&gt;end&lt;/span&gt;
 
-ec_pod &lt;span class=&quot;tk-s&quot;&gt;&#x27;ECCart&#x27;&lt;/span&gt;,   &lt;span class=&quot;tk-s&quot;&gt;&#x27;1.8.2&#x27;&lt;/span&gt;
-ec_pod &lt;span class=&quot;tk-s&quot;&gt;&#x27;ECGoods&#x27;&lt;/span&gt;,  &lt;span class=&quot;tk-s&quot;&gt;&#x27;2.3.0&#x27;&lt;/span&gt;
-ec_pod &lt;span class=&quot;tk-s&quot;&gt;&#x27;ECOrder&#x27;&lt;/span&gt;,  &lt;span class=&quot;tk-s&quot;&gt;&#x27;1.5.1&#x27;&lt;/span&gt;
+pl_pod &lt;span class=&quot;tk-s&quot;&gt;&#x27;PLInteract&#x27;&lt;/span&gt;,  &lt;span class=&quot;tk-s&quot;&gt;&#x27;1.8.2&#x27;&lt;/span&gt;
+pl_pod &lt;span class=&quot;tk-s&quot;&gt;&#x27;PLRecommend&#x27;&lt;/span&gt;, &lt;span class=&quot;tk-s&quot;&gt;&#x27;2.3.0&#x27;&lt;/span&gt;
+pl_pod &lt;span class=&quot;tk-s&quot;&gt;&#x27;PLEndPanel&#x27;&lt;/span&gt;,  &lt;span class=&quot;tk-s&quot;&gt;&#x27;1.5.1&#x27;&lt;/span&gt;
 &lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;日常开发只把正在改的一两个 Pod 设成源码：&lt;code&gt;EC_SOURCE_PODS=ECCart pod install&lt;/code&gt;。其余全部链接预编译产物，全量编译时间主要只剩主工程和这一两个 Pod 本身。&lt;/p&gt;
+&lt;p&gt;日常开发只把正在改的一两个 Pod 设成源码：&lt;code&gt;PL_SOURCE_PODS=PLInteract pod install&lt;/code&gt;。其余全部链接预编译产物，全量编译时间主要只剩主工程和这一两个 Pod 本身。&lt;/p&gt;
 &lt;p&gt;二进制化踩的坑主要有这几个：&lt;/p&gt;
 &lt;ul&gt;
 &lt;li&gt;&lt;strong&gt;架构切片&lt;/strong&gt;：Apple Silicon 的 Mac 上模拟器也是 arm64，和真机 arm64 无法塞进同一个胖二进制。我们改用 XCFramework（CocoaPods 1.9 起支持 &lt;code&gt;vendored_frameworks&lt;/code&gt; 指向 .xcframework），真机和模拟器分开切片。&lt;/li&gt;
@@ -1649,7 +1923,7 @@ ec_pod &lt;span class=&quot;tk-s&quot;&gt;&#x27;ECOrder&#x27;&lt;/span&gt;,  &lt
 &lt;/ul&gt;
 
 &lt;h2&gt;小结&lt;/h2&gt;
-&lt;p&gt;回头看，真正让插件能&quot;插&quot;进去的不是哪个框架，而是几条边界：调用方只依赖协议不依赖实现；路由只负责找页面；插件不在启动关键路径上做自己的事；产物可以以二进制交付。这几条守住了，主工程对我们几乎是无感的，我们自己的迭代速度也不再受主工程编译和发版节奏拖累。&lt;/p&gt;</content>
+&lt;p&gt;回头看，真正让插件能&quot;插&quot;进去的不是哪个框架，而是几条边界：调用方只依赖协议不依赖实现；播放页只暴露挂载点和事件，不认识具体插件；路由只负责找页面；插件不在启动和起播的关键路径上做自己的事；产物可以以二进制交付。这几条守住了，主工程和播放器团队对我们几乎是无感的，我们自己的迭代速度也不再受主工程编译和发版节奏拖累。&lt;/p&gt;</content>
   </entry>
   <entry>
     <title>Flutter 2 空安全迁移实录</title>
@@ -2308,188 +2582,5 @@ drawAPoint(point)&lt;/code&gt;&lt;/pre&gt;
 &lt;p&gt;看到了吧。通过编译器的优化可以省略掉两步调用，直接跳转到函数的实现，理解了静态派发快的原因了吧&lt;/p&gt;
 &lt;p&gt;如果是把上述情况换为class，那编译器就无法进行内联优化，从方法派发这个维度来说struct的静态派发更胜一筹&lt;/p&gt;
 &lt;p&gt;&lt;a href=&quot;https://developer.apple.com/videos/play/wwdc2016/416/&quot; target=&quot;_blank&quot; rel=&quot;noreferrer&quot;&gt;资料参考2016WWDC416&lt;/a&gt;&lt;/p&gt;</content>
-  </entry>
-  <entry>
-    <title>如何自己实现值类型的 Copy-On-Write</title>
-    <link href="https://harrishan.github.io/2017/06/28/如何自己实现值类型的Copy-On-Write/"/>
-    <id>https://harrishan.github.io/2017/06/28/如何自己实现值类型的Copy-On-Write/</id>
-    <published>2017-06-28T00:00:00Z</published>
-    <updated>2017-06-28T00:00:00Z</updated>
-    <summary>从一个具体实现出发，理解写时复制如何兼顾值语义和存储效率。</summary>
-    <content type="html">&lt;h3 id=&quot;起因&quot;&gt;起因&lt;/h3&gt;&lt;p&gt;对于Swift中的值类型，为了避免不必要的拷贝行为，使用了copy on write 的优化手段，那么它是怎么实现的呢？&lt;/p&gt;
-&lt;h3 id=&quot;认知Copy-On-Write&quot;&gt;认知Copy-On-Write&lt;/h3&gt;&lt;p&gt;定义一个Swift中的Array&lt;/p&gt;
-&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;swift&lt;/span&gt;&lt;code class=&quot;language-swift&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;var&lt;/span&gt; numbers1 = [&lt;span class=&quot;tk-n&quot;&gt;1&lt;/span&gt;, &lt;span class=&quot;tk-n&quot;&gt;2&lt;/span&gt;, &lt;span class=&quot;tk-n&quot;&gt;3&lt;/span&gt;, &lt;span class=&quot;tk-n&quot;&gt;4&lt;/span&gt;, &lt;span class=&quot;tk-n&quot;&gt;5&lt;/span&gt;]&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;虽然Array是一个&lt;code&gt;struct&lt;/code&gt;，但numbers1中的数字并不保存在numbers1对象里，它们会另外存储在系统&lt;code&gt;堆内存&lt;/code&gt;中。numbers1对象里，只会保存指向堆内存的一个引用。我们可以用下面的代码确认这个事情：&lt;/p&gt;
-&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;swift&lt;/span&gt;&lt;code class=&quot;language-swift&quot;&gt;&lt;span class=&quot;tk-t&quot;&gt;MemoryLayout&lt;/span&gt;.size(ofValue: numbers1) &lt;span class=&quot;tk-c&quot;&gt;// 8&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;可以看到，这段代码的返回的结果是8，也就是一个64位内存地址占用的空间，事实上，无论数组里存放多少元素，一个Array对象的大小都是一个内存地址的大小。&lt;/p&gt;
-&lt;p&gt;此时，如果我们复制一个numbers1对象：&lt;br&gt;&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;swift&lt;/span&gt;&lt;code class=&quot;language-swift&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;var&lt;/span&gt; numbers2 = numbers1&lt;/code&gt;&lt;/pre&gt;&lt;/p&gt;
-&lt;p&gt;由于Array实现了Copy-On-Write机制，numbers1和numbers2会指向系统堆中的同一个位置。直到我们修改了其中的一个对象：&lt;br&gt;&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;swift&lt;/span&gt;&lt;code class=&quot;language-swift&quot;&gt;numbers2[&lt;span class=&quot;tk-n&quot;&gt;0&lt;/span&gt;] = &lt;span class=&quot;tk-n&quot;&gt;11&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/p&gt;
-&lt;p&gt;这时，numbers2就会拷贝numbers1的内容，并把数组第一个位置的值设置成11。但是，假设没有numbers2，分配出来的系统堆就只会有numbers1对象的一个引用。这时，先拷贝原数组的值，再进行修改就显得多余了，作为一项可以优化的手段，我们可以选择直接在numbers1的原始内存中修改。&lt;/p&gt;
-&lt;p&gt;以上谈到的这个机制，就是Swift中的Copy-On-Write。通过之前的描述你应该能感受到，不同的自定义类型很难存在通用的COW实现机制。因此，这不是一个Swift语言的福利，我们需要自己编写额外的代码。&lt;/p&gt;
-&lt;p&gt;并且，通过观察Array的工作机制不难发现，当一个值类型中包含引用类型的对象时，为了在拷贝对象时的值语义正确，我们必须明确处理被包含的引用对象的拷贝规则。因此，也可以说，COW并不是一个可有可无的优化手段，在某些情况下，还是我们必须思考和处理的问题。&lt;/p&gt;
-&lt;p&gt;接下来，我们就自己实现一个支持COW的MyArray，以此，加深对COW运行机制的了解。&lt;/p&gt;
-&lt;h3 id=&quot;一个简单粗暴的Copy-On-Write实现&quot;&gt;一个简单粗暴的Copy-On-Write实现&lt;/h3&gt;&lt;p&gt;首先，为了让所有的MyArray对象共享存储元素的空间，我们让它包含一个NSMutableArray对象：&lt;br&gt;&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;swift&lt;/span&gt;&lt;code class=&quot;language-swift&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;struct&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;MyArray&lt;/span&gt; {
-    &lt;span class=&quot;tk-k&quot;&gt;var&lt;/span&gt; data: &lt;span class=&quot;tk-t&quot;&gt;NSMutableArray&lt;/span&gt;
-
-    &lt;span class=&quot;tk-k&quot;&gt;init&lt;/span&gt;(data: &lt;span class=&quot;tk-t&quot;&gt;NSMutableArray&lt;/span&gt;) {
-        &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;.data = data.mutableCopy() &lt;span class=&quot;tk-k&quot;&gt;as&lt;/span&gt;! &lt;span class=&quot;tk-t&quot;&gt;NSMutableArray&lt;/span&gt;
-    }
-}&lt;/code&gt;&lt;/pre&gt;&lt;/p&gt;
-&lt;p&gt;然后，为了在操作MyArray对象时隐藏data，我们再给它添加一个插入元素的方法：&lt;br&gt;&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;swift&lt;/span&gt;&lt;code class=&quot;language-swift&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;extension&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;MyArray&lt;/span&gt; {
-    &lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; append(element: &lt;span class=&quot;tk-t&quot;&gt;Any&lt;/span&gt;) {
-        data.insert(element, at: &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;.data.count)
-    }
-}&lt;/code&gt;&lt;/pre&gt;&lt;/p&gt;
-&lt;p&gt;在创建新的MyArray对象时，为了实现值语义，我们让self.data等于了init参数的一个拷贝。但这样做并没有Copy-On-Write的效果，我们看下面的例子：&lt;br&gt;&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;swift&lt;/span&gt;&lt;code class=&quot;language-swift&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; m = &lt;span class=&quot;tk-t&quot;&gt;MyArray&lt;/span&gt;(data: [&lt;span class=&quot;tk-n&quot;&gt;1&lt;/span&gt;, &lt;span class=&quot;tk-n&quot;&gt;2&lt;/span&gt;, &lt;span class=&quot;tk-n&quot;&gt;3&lt;/span&gt;])
-&lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; n = m
-
-m.append(&lt;span class=&quot;tk-n&quot;&gt;11&lt;/span&gt;)
-
-m.data === n.data &lt;span class=&quot;tk-c&quot;&gt;// true&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/p&gt;
-&lt;p&gt;在上面的代码里，尽管m和n都是常量，但data是一个引用类型，我们仍旧可以修改它引用的内容，这种修改并不会被认为是修改MyArray对象本身。不信，你回头去看，我们甚至都不需要使用mutating来修饰append(:)方法。&lt;/p&gt;
-&lt;p&gt;但是，把m拷贝到n之后，尽管我们修改了m，但m和n引用相等的比较结果，仍旧是true。也就是说，m和n中的data仍旧是同一个对象。当然，这也不意外，毕竟我们没有特别处理拷贝MyArray对象时，data引用内容的处理方式。&lt;/p&gt;
-&lt;p&gt;那么，究竟该如何实现COW的效果呢？&lt;/p&gt;
-&lt;p&gt;由于Swift并不像C++一样允许我们通过拷贝构造函数来明确定义对象的拷贝行为。我们只能在需要COW的属性上下功夫，把它用一个computed property封装起来。然后，把所有修改属性的操作，都交由这个computed property完成。&lt;/p&gt;
-&lt;p&gt;例如，我们给MyArray.data添加一个新的属性：&lt;br&gt;&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;swift&lt;/span&gt;&lt;code class=&quot;language-swift&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;struct&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;MyArray&lt;/span&gt; {
-    &lt;span class=&quot;tk-k&quot;&gt;var&lt;/span&gt; dataCOW: &lt;span class=&quot;tk-t&quot;&gt;NSMutableArray&lt;/span&gt; {
-        &lt;span class=&quot;tk-k&quot;&gt;mutating&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;get&lt;/span&gt; {
-            data = data.mutableCopy() &lt;span class=&quot;tk-k&quot;&gt;as&lt;/span&gt;! &lt;span class=&quot;tk-t&quot;&gt;NSMutableArray&lt;/span&gt;
-            &lt;span class=&quot;tk-k&quot;&gt;return&lt;/span&gt; data
-        }
-    }
-}&lt;/code&gt;&lt;/pre&gt;&lt;/p&gt;
-&lt;p&gt;很简单，每当读取dataCOW的时候，我们就创建一个data的拷贝。但是，由于我们在get里修改了data，就像我们之前提到的，这也是一个修改self的行为，因此，我们也要使用mutating来修饰。&lt;/p&gt;
-&lt;p&gt;接下来，所有要对data的修改操作，我们可以使用dataCOW来完成。例如：append(:)方法可以修改成这样：&lt;/p&gt;
-&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;swift&lt;/span&gt;&lt;code class=&quot;language-swift&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;extension&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;MyArray&lt;/span&gt; {
-    &lt;span class=&quot;tk-k&quot;&gt;mutating&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; append(_ element: &lt;span class=&quot;tk-t&quot;&gt;Any&lt;/span&gt;) {
-        dataCOW.insert(element, at: &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;.data.count)
-    }
-}&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;这样，append(:)就会在一个data的拷贝上添加元素了。并且，由于append(:)使用了mutating修饰，我们也无法再修改常量MyArray对象了。此时，编译器会对m.append(11)这行代码报错。这样就在实现了COW效果的同时，完美隐藏了MyArray内部使用了引用类型作为数据存储的事实。我们把m改成变量，这时之前的引用相等比较就会返回false了。&lt;br&gt;&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;swift&lt;/span&gt;&lt;code class=&quot;language-swift&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;var&lt;/span&gt; m = &lt;span class=&quot;tk-t&quot;&gt;MyArray&lt;/span&gt;(data: [&lt;span class=&quot;tk-n&quot;&gt;1&lt;/span&gt;, &lt;span class=&quot;tk-n&quot;&gt;2&lt;/span&gt;, &lt;span class=&quot;tk-n&quot;&gt;3&lt;/span&gt;])
-&lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; n = m
-
-m.append(&lt;span class=&quot;tk-n&quot;&gt;11&lt;/span&gt;)
-
-m.data === n.data &lt;span class=&quot;tk-c&quot;&gt;// false here&lt;/span&gt;&lt;/code&gt;&lt;/pre&gt;&lt;/p&gt;
-&lt;p&gt;怎么样，是不是这个实现方式比你想象的要简单的多？的确，这样可以工作，但是却很暴力，它存在一个明显的硬伤，当我们需要多次修改MyArray对象，而只需要最后的结果时，所有中间的拷贝操作就成了浪费。例如，我们通过for循环给MyArray添加内容：&lt;/p&gt;
-&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;swift&lt;/span&gt;&lt;code class=&quot;language-swift&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;for&lt;/span&gt; i &lt;span class=&quot;tk-k&quot;&gt;in&lt;/span&gt; &lt;span class=&quot;tk-n&quot;&gt;1&lt;/span&gt;...&lt;span class=&quot;tk-n&quot;&gt;10&lt;/span&gt; {
-    m.append(i)
-}&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;如果你理解了MyArray的COW机制，就会立刻发现for循环每执行一次，MyArray.data就会被拷贝一次。但中间过程的拷贝明显是没意义的。因此，这个方案有点儿过于简单粗暴了。&lt;/p&gt;</content>
-  </entry>
-  <entry>
-    <title>Objective-C 与 Swift 3 混编实践：从桥接头到命名迁移</title>
-    <link href="https://harrishan.github.io/2017/03/15/objc-swift3-interop/"/>
-    <id>https://harrishan.github.io/2017/03/15/objc-swift3-interop/</id>
-    <published>2017-03-15T00:00:00Z</published>
-    <updated>2017-03-15T00:00:00Z</updated>
-    <summary>在 Objective-C 老项目里引入 Swift 3 的实践记录：桥接头、nullability、NS_SWIFT_NAME，以及 Swift 3 命名大迁移带来的坑。</summary>
-    <content type="html">&lt;p&gt;去年下半年我们决定在一个以 Objective-C 为主的老项目里正式铺开 Swift（之前只有一个用 Swift 2.2 试水的小模块）。时间点比较尴尬：Swift 3 刚随 Xcode 8 发布，语法和 API 命名改动非常大，网上大量 Swift 2 的资料都已经不适用。几个月下来，新模块基本用 Swift 写，老代码保持 Objective-C，两边互相调用。这篇记录一下混编过程中真正有用的经验，当前环境是 Xcode 8.2.1、Swift 3.0.2。&lt;/p&gt;
-
-&lt;h2&gt;两个方向的桥接是怎么工作的&lt;/h2&gt;
-&lt;p&gt;混编分两个方向，机制完全不一样：&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;Swift 调 Objective-C&lt;/strong&gt;：通过 Bridging Header（一般叫 &lt;code&gt;项目名-Bridging-Header.h&lt;/code&gt;）。在这个头文件里 import 的 Objective-C 头文件，会由 Swift 编译器内置的 Clang 解析，再把声明&quot;翻译&quot;成 Swift 接口。我们看到的 Swift 版 API，就是这个翻译过程的产物。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;Objective-C 调 Swift&lt;/strong&gt;：编译器自动生成 &lt;code&gt;模块名-Swift.h&lt;/code&gt;，里面是所有能暴露给 Objective-C 的 Swift 声明。在 .m 里 &lt;code&gt;#import &quot;模块名-Swift.h&quot;&lt;/code&gt; 即可使用。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;能暴露给 Objective-C 的 Swift 代码有限制：必须是继承自 NSObject 的类、协议需要 &lt;code&gt;@objc&lt;/code&gt;、枚举要 &lt;code&gt;@objc&lt;/code&gt; 且原始值是 Int。struct、带关联值的 enum、泛型类、元组、Swift 原生的可选值类型（比如 &lt;code&gt;Int?&lt;/code&gt;）都过不去。所以我们在设计新模块时，对外接口一律用 NSObject 子类包一层，内部实现随便用 Swift 特性。&lt;/p&gt;
-
-&lt;h2&gt;第一个坑：头文件循环引用&lt;/h2&gt;
-&lt;p&gt;最先遇到的问题是：Objective-C 的 .h 里想引用一个 Swift 类，于是在 .h 里 import 了 &lt;code&gt;-Swift.h&lt;/code&gt;，结果编译报一堆找不到类型的错误。原因是 &lt;code&gt;-Swift.h&lt;/code&gt; 本身依赖 Bridging Header 里的 Objective-C 类型，而这个 .h 又在 Bridging Header 里，形成了循环。&lt;/p&gt;
-&lt;p&gt;规则很简单：&lt;strong&gt;只在 .m 里 import -Swift.h，.h 里用前向声明&lt;/strong&gt;。&lt;/p&gt;
-&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;objc&lt;/span&gt;&lt;code class=&quot;language-objc&quot;&gt;&lt;span class=&quot;tk-c&quot;&gt;// OrderViewController.h&lt;/span&gt;
-&lt;span class=&quot;tk-k&quot;&gt;#import&lt;/span&gt; &amp;lt;&lt;span class=&quot;tk-t&quot;&gt;UIKit&lt;/span&gt;/&lt;span class=&quot;tk-t&quot;&gt;UIKit&lt;/span&gt;.h&amp;gt;
-
-&lt;span class=&quot;tk-k&quot;&gt;@class&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;PriceFormatter&lt;/span&gt;;   &lt;span class=&quot;tk-c&quot;&gt;// Swift 类，只做前向声明&lt;/span&gt;
-
-&lt;span class=&quot;tk-k&quot;&gt;@interface&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;OrderViewController&lt;/span&gt; : &lt;span class=&quot;tk-t&quot;&gt;UIViewController&lt;/span&gt;
-&lt;span class=&quot;tk-k&quot;&gt;@property&lt;/span&gt; (&lt;span class=&quot;tk-k&quot;&gt;nonatomic&lt;/span&gt;, &lt;span class=&quot;tk-k&quot;&gt;strong&lt;/span&gt;) &lt;span class=&quot;tk-t&quot;&gt;PriceFormatter&lt;/span&gt; *formatter;
-&lt;span class=&quot;tk-k&quot;&gt;@end&lt;/span&gt;
-
-&lt;span class=&quot;tk-c&quot;&gt;// OrderViewController.m&lt;/span&gt;
-&lt;span class=&quot;tk-k&quot;&gt;#import&lt;/span&gt; &lt;span class=&quot;tk-s&quot;&gt;&quot;OrderViewController.h&quot;&lt;/span&gt;
-&lt;span class=&quot;tk-k&quot;&gt;#import&lt;/span&gt; &lt;span class=&quot;tk-s&quot;&gt;&quot;MyApp-Swift.h&quot;&lt;/span&gt;  &lt;span class=&quot;tk-c&quot;&gt;// 只在实现文件里引入&lt;/span&gt;
-&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;另外，Swift 类在 Objective-C 里的名字默认就是 Swift 里的类名（不带模块前缀），如果和老代码里的类重名，可以用 &lt;code&gt;@objc(XXPriceFormatter)&lt;/code&gt; 给它在 Objective-C 那边换个名字。&lt;/p&gt;
-
-&lt;h2&gt;nullability：不标注就是隐式解包&lt;/h2&gt;
-&lt;p&gt;没有 nullability 标注的 Objective-C 指针，导入 Swift 后会变成隐式解包可选值 &lt;code&gt;String!&lt;/code&gt;。这类值用起来像非可选，一旦真是 nil 就直接崩溃，而且编译器不会给任何提示。混编初期我们就踩过这个坑：一个老接口在某些情况下返回 nil，Swift 侧当成非可选直接用了。&lt;/p&gt;
-&lt;p&gt;所以引入 Swift 之后，第一件事是给要被 Swift 调用的头文件补标注。最省事的方式是用 &lt;code&gt;NS_ASSUME_NONNULL_BEGIN/END&lt;/code&gt; 包住整个头文件，默认都是 nonnull，再把确实可能为 nil 的单独标成 nullable：&lt;/p&gt;
-&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;objc&lt;/span&gt;&lt;code class=&quot;language-objc&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;NS_ASSUME_NONNULL_BEGIN&lt;/span&gt;
-
-&lt;span class=&quot;tk-k&quot;&gt;@interface&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;UserService&lt;/span&gt; : &lt;span class=&quot;tk-t&quot;&gt;NSObject&lt;/span&gt;
-
-&lt;span class=&quot;tk-k&quot;&gt;@property&lt;/span&gt; (&lt;span class=&quot;tk-k&quot;&gt;nonatomic&lt;/span&gt;, &lt;span class=&quot;tk-k&quot;&gt;copy&lt;/span&gt;, &lt;span class=&quot;tk-k&quot;&gt;readonly&lt;/span&gt;, &lt;span class=&quot;tk-k&quot;&gt;nullable&lt;/span&gt;) &lt;span class=&quot;tk-t&quot;&gt;NSString&lt;/span&gt; *currentUserID;
-
-- (&lt;span class=&quot;tk-k&quot;&gt;nullable&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;User&lt;/span&gt; *)cachedUserWithID:(&lt;span class=&quot;tk-t&quot;&gt;NSString&lt;/span&gt; *)userID;
-
-- (&lt;span class=&quot;tk-k&quot;&gt;void&lt;/span&gt;)fetchUsersWithIDs:(&lt;span class=&quot;tk-t&quot;&gt;NSArray&lt;/span&gt;&amp;lt;&lt;span class=&quot;tk-t&quot;&gt;NSString&lt;/span&gt; *&amp;gt; *)userIDs
-               completion:(&lt;span class=&quot;tk-k&quot;&gt;void&lt;/span&gt; (^)(&lt;span class=&quot;tk-t&quot;&gt;NSArray&lt;/span&gt;&amp;lt;&lt;span class=&quot;tk-t&quot;&gt;User&lt;/span&gt; *&amp;gt; *_Nullable users,
-                                    &lt;span class=&quot;tk-t&quot;&gt;NSError&lt;/span&gt; *_Nullable error))completion;
-
-+ (&lt;span class=&quot;tk-k&quot;&gt;instancetype&lt;/span&gt;)serviceWithBaseURL:(&lt;span class=&quot;tk-t&quot;&gt;NSURL&lt;/span&gt; *)baseURL &lt;span class=&quot;tk-k&quot;&gt;NS_SWIFT_NAME&lt;/span&gt;(init(baseURL:));
-
-&lt;span class=&quot;tk-k&quot;&gt;@end&lt;/span&gt;
-
-&lt;span class=&quot;tk-k&quot;&gt;NS_ASSUME_NONNULL_END&lt;/span&gt;
-&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;几点经验：&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;标注是&quot;承诺&quot;，不是检查。标了 nonnull 却返回 nil，Swift 侧照样会出问题，而且更难查。所以标之前要真的读一遍实现，不确定的宁可标 nullable。&lt;/li&gt;
-&lt;li&gt;Block 参数里的指针、二级指针（&lt;code&gt;NSError **&lt;/code&gt;）也要处理。&lt;code&gt;NSError **&lt;/code&gt; 在 ASSUME_NONNULL 区域内会被自动推断为 &lt;code&gt;NSError * _Nullable * _Nullable&lt;/code&gt;，不用手写。&lt;/li&gt;
-&lt;li&gt;配合轻量泛型 &lt;code&gt;NSArray&amp;lt;NSString *&amp;gt;&lt;/code&gt;，Swift 那边拿到的就是 &lt;code&gt;[String]&lt;/code&gt; 而不是 &lt;code&gt;[Any]&lt;/code&gt;，能省掉大量强转。&lt;/li&gt;
-&lt;li&gt;留意 Clang 的 nullability-completeness 警告：一个头文件里只要标了一处，其余没标的指针都会被提示，顺着警告补全即可。&lt;/li&gt;
-&lt;/ul&gt;
-
-&lt;h2&gt;NS_SWIFT_NAME：让老 API 在 Swift 里像 Swift&lt;/h2&gt;
-&lt;p&gt;上面代码最后一行用了 &lt;code&gt;NS_SWIFT_NAME&lt;/code&gt;，它可以指定一个声明在 Swift 里的名字。类工厂方法默认会被翻译成便利构造器，但规则依赖命名模式，很多老代码命名不规范，翻译出来的结果很别扭，这时候手动指定最直接。&lt;/p&gt;
-&lt;p&gt;Swift 3 还支持用它把全局 C 函数和常量&quot;挂&quot;到某个类型上（SE-0044 Import as Member）。我们有一批老的工具函数和字符串常量，用这种方式导入后，Swift 侧的调用就自然多了：&lt;/p&gt;
-&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;objc&lt;/span&gt;&lt;code class=&quot;language-objc&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;typedef&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;NSString&lt;/span&gt; *&lt;span class=&quot;tk-t&quot;&gt;AnalyticsEventName&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;NS_EXTENSIBLE_STRING_ENUM&lt;/span&gt;;
-
-&lt;span class=&quot;tk-t&quot;&gt;FOUNDATION_EXPORT&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;AnalyticsEventName&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;const&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;AnalyticsEventNamePageView&lt;/span&gt;;
-&lt;span class=&quot;tk-t&quot;&gt;FOUNDATION_EXPORT&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;AnalyticsEventName&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;const&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;AnalyticsEventNameAddToCart&lt;/span&gt;;
-
-&lt;span class=&quot;tk-t&quot;&gt;CGFloat&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;XXScaledFontSize&lt;/span&gt;(&lt;span class=&quot;tk-t&quot;&gt;CGFloat&lt;/span&gt; size) &lt;span class=&quot;tk-k&quot;&gt;NS_SWIFT_NAME&lt;/span&gt;(&lt;span class=&quot;tk-t&quot;&gt;UIFont&lt;/span&gt;.scaledSize(_:));
-&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;其中 &lt;code&gt;NS_EXTENSIBLE_STRING_ENUM&lt;/code&gt; 是 Xcode 8 带来的，会把一组字符串常量导入成一个 Swift struct，Swift 里就能写 &lt;code&gt;.pageView&lt;/code&gt;，并且有类型约束，不会把任意字符串传进去。全局函数要挂的目标类型必须是 Clang 能看到的 C 或 Objective-C 类型，Swift 里声明的类型不行，所以这里挂在 &lt;code&gt;UIFont&lt;/code&gt; 上，Swift 里写 &lt;code&gt;UIFont.scaledSize(14)&lt;/code&gt;。&lt;/p&gt;
-&lt;p&gt;还有一个 &lt;code&gt;NS_REFINED_FOR_SWIFT&lt;/code&gt; 也很好用：它会让 Swift 侧看到的方法名前面加两个下划线，然后我们在 Swift extension 里写一个更&quot;Swift&quot;的包装，比如把返回 NSNumber 的接口包成返回 &lt;code&gt;Int?&lt;/code&gt;，Objective-C 的调用方完全不受影响。&lt;/p&gt;
-
-&lt;h2&gt;Swift 3 命名大迁移&lt;/h2&gt;
-&lt;p&gt;混编里最大的工作量其实来自 Swift 3 本身。SE-0005 的&quot;省略冗余词&quot;规则改变了所有 Objective-C API 导入 Swift 时的名字，Cocoa 的 API 和我们自己的 Objective-C 代码一视同仁。比如我们自己的 &lt;code&gt;- (void)removeItemAtIndex:(NSInteger)index&lt;/code&gt;，在 Swift 3 里变成了 &lt;code&gt;removeItem(at:)&lt;/code&gt;；我们 UIColor 分类里的 &lt;code&gt;+ (UIColor *)colorWithHexString:&lt;/code&gt; 依旧按工厂方法规则导入成构造器 &lt;code&gt;UIColor(hexString:)&lt;/code&gt;，这条 Swift 2 就有，但和新规则叠在一起，很多调用点都得重新找。&lt;/p&gt;
-&lt;p&gt;迁移中遇到的主要坑：&lt;/p&gt;
-&lt;ul&gt;
-&lt;li&gt;&lt;strong&gt;同一个方法在 Swift 2 和 Swift 3 里名字不同&lt;/strong&gt;。那个 Swift 2.2 试水模块迁移时，Xcode 8 的迁移工具会改掉 Cocoa 的调用，但对我们自己 Objective-C 方法的改名经常改不全，需要逐个编译修。对关键的公共 API，我干脆都加了 NS_SWIFT_NAME 把名字固定住，不依赖自动推断，以后再变规则也不怕。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;id 变成了 Any&lt;/strong&gt;（SE-0116）。Swift 2 里 &lt;code&gt;id&lt;/code&gt; 导入为 &lt;code&gt;AnyObject&lt;/code&gt;，Swift 3 变成 &lt;code&gt;Any&lt;/code&gt;。&lt;code&gt;NSDictionary&lt;/code&gt; 没加泛型的，到 Swift 里就是 &lt;code&gt;[AnyHashable: Any]&lt;/code&gt;，之前对 AnyObject 做的动态调用都要改成显式 as? 转换。好处是 Swift 的 struct、enum 也能塞进 Objective-C 的容器里了（会被包成一个不透明对象），但 Objective-C 那边拿到它基本做不了什么，别依赖这个。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;枚举 case 改小写&lt;/strong&gt;（SE-0006）。&lt;code&gt;NS_ENUM&lt;/code&gt; 导入后 case 变成 lowerCamelCase，&lt;code&gt;UITableViewCellStyleDefault&lt;/code&gt; 变成 &lt;code&gt;.default&lt;/code&gt;，我们自己的 &lt;code&gt;OrderStatusPaid&lt;/code&gt; 变成 &lt;code&gt;.paid&lt;/code&gt;。switch 写法全部要改。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;闭包默认 non-escaping&lt;/strong&gt;（SE-0103）。Swift 里声明给 Objective-C 用的回调参数，如果闭包会被保存或异步调用，必须显式写 &lt;code&gt;@escaping&lt;/code&gt;，否则编译不过。反过来，Objective-C 的 block 参数导入 Swift 默认就是 escaping，除非标了 &lt;code&gt;NS_NOESCAPE&lt;/code&gt;。&lt;/li&gt;
-&lt;li&gt;&lt;strong&gt;GCD 变成了 Swift 风格的 API&lt;/strong&gt;。&lt;code&gt;dispatch_async(dispatch_get_main_queue(), ...)&lt;/code&gt; 在 Swift 3 里是 &lt;code&gt;DispatchQueue.main.async { }&lt;/code&gt;，&lt;code&gt;dispatch_once&lt;/code&gt; 直接没了，用 static let 或者全局 lazy 变量代替。&lt;/li&gt;
-&lt;/ul&gt;
-&lt;p&gt;Swift 这边暴露给 Objective-C 的方法也要看一眼生成的 &lt;code&gt;-Swift.h&lt;/code&gt;，Swift 3 的参数标签规则会影响 Objective-C 侧的 selector。比如 &lt;code&gt;fetchOrders(with:completion:)&lt;/code&gt; 默认生成的 selector 是 &lt;code&gt;fetchOrdersWith:completion:&lt;/code&gt;，读起来很别扭，可以用 &lt;code&gt;@objc(fetchOrdersWithStatus:completion:)&lt;/code&gt; 显式指定（&lt;code&gt;OrderStatus&lt;/code&gt; 是 &lt;code&gt;@objc&lt;/code&gt; 的 Int 枚举，&lt;code&gt;Order&lt;/code&gt; 是 NSObject 子类，否则这个方法根本暴露不过去）：&lt;/p&gt;
-&lt;pre class=&quot;code&quot;&gt;&lt;span class=&quot;code-lang&quot;&gt;swift&lt;/span&gt;&lt;code class=&quot;language-swift&quot;&gt;&lt;span class=&quot;tk-k&quot;&gt;final&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;class&lt;/span&gt; &lt;span class=&quot;tk-t&quot;&gt;OrderRepository&lt;/span&gt;: &lt;span class=&quot;tk-t&quot;&gt;NSObject&lt;/span&gt; {
-
-    &lt;span class=&quot;tk-k&quot;&gt;@objc&lt;/span&gt;(fetchOrdersWithStatus:completion:)
-    &lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; fetchOrders(with status: &lt;span class=&quot;tk-t&quot;&gt;OrderStatus&lt;/span&gt;,
-                     completion: &lt;span class=&quot;tk-k&quot;&gt;@escaping&lt;/span&gt; ([&lt;span class=&quot;tk-t&quot;&gt;Order&lt;/span&gt;]?, &lt;span class=&quot;tk-t&quot;&gt;Error&lt;/span&gt;?) -&amp;gt; &lt;span class=&quot;tk-t&quot;&gt;Void&lt;/span&gt;) {
-        &lt;span class=&quot;tk-t&quot;&gt;DispatchQueue&lt;/span&gt;.global().&lt;span class=&quot;tk-k&quot;&gt;async&lt;/span&gt; {
-            &lt;span class=&quot;tk-k&quot;&gt;let&lt;/span&gt; orders = &lt;span class=&quot;tk-k&quot;&gt;self&lt;/span&gt;.loadFromDisk(status: status)
-            &lt;span class=&quot;tk-t&quot;&gt;DispatchQueue&lt;/span&gt;.main.&lt;span class=&quot;tk-k&quot;&gt;async&lt;/span&gt; {
-                completion(orders, &lt;span class=&quot;tk-k&quot;&gt;nil&lt;/span&gt;)
-            }
-        }
-    }
-
-    &lt;span class=&quot;tk-c&quot;&gt;// 只在 Swift 内部用，不需要暴露&lt;/span&gt;
-    &lt;span class=&quot;tk-k&quot;&gt;fileprivate&lt;/span&gt; &lt;span class=&quot;tk-k&quot;&gt;func&lt;/span&gt; loadFromDisk(status: &lt;span class=&quot;tk-t&quot;&gt;OrderStatus&lt;/span&gt;) -&amp;gt; [&lt;span class=&quot;tk-t&quot;&gt;Order&lt;/span&gt;] {
-        &lt;span class=&quot;tk-k&quot;&gt;return&lt;/span&gt; []
-    }
-}
-&lt;/code&gt;&lt;/pre&gt;
-&lt;p&gt;顺带一提，Swift 3 里 &lt;code&gt;private&lt;/code&gt; 变成了真正的作用域私有，原来&quot;文件内可见&quot;的语义改叫 &lt;code&gt;fileprivate&lt;/code&gt;（SE-0025），迁移工具会把旧代码里的 private 全部替换成 fileprivate，事后可以按需收紧。&lt;/p&gt;
-
-&lt;h2&gt;编译速度和工程配置&lt;/h2&gt;
-&lt;p&gt;混编之后编译时间明显变长，主要因为 Bridging Header 里 import 的东西每次都要被 Swift 编译器解析，任何一个被引入的 .h 改动都会让所有 Swift 文件重新编译。我们做的事情是：Bridging Header 只引入 Swift 真正需要的头文件，不要图省事把 PrefixHeader 或一个&quot;大而全&quot;的头文件塞进去。另外 Swift 的类型推断在复杂表达式上很慢，可以在 Other Swift Flags 里加 &lt;code&gt;-Xfrontend -debug-time-function-bodies&lt;/code&gt;，找出编译耗时最长的函数，把长链式表达式拆开、补上类型标注。&lt;/p&gt;
-
-&lt;h2&gt;小结&lt;/h2&gt;
-&lt;p&gt;混编本身不难，难的是两种语言的&quot;边界&quot;要设计好：对外接口保守地用 Objective-C 能理解的类型，Objective-C 头文件把 nullability 和泛型标注补齐，名字不满意就用 NS_SWIFT_NAME 和 @objc(...) 自己定。Swift 3 的命名迁移是一次性的痛，熬过去之后两边的代码都会比以前更干净。下一步我们打算把更多底层模块往 Swift 迁，到时候再写写纯 Swift 模块的组织方式。&lt;/p&gt;</content>
   </entry>
 </feed>

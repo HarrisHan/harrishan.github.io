@@ -1,0 +1,237 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>短视频录制与合成：AVAssetWriter 写滤镜帧、音画同步、分段拼接与导出 — Harris Han</title>
+  <meta name="description" content="分段录制短视频：AVAssetWriter 写入滤镜帧、按采集时间戳做音画同步，再用 Composition 拼接并直通导出。">
+  <meta name="author" content="Harris Han">
+  <link rel="canonical" href="https://harrishan.github.io/2017/05/12/short-video-record-compose-export/">
+  <meta property="og:site_name" content="Harris Han">
+  <meta property="og:title" content="短视频录制与合成：AVAssetWriter 写滤镜帧、音画同步、分段拼接与导出">
+  <meta property="og:description" content="分段录制短视频：AVAssetWriter 写入滤镜帧、按采集时间戳做音画同步，再用 Composition 拼接并直通导出。">
+  <meta property="og:url" content="https://harrishan.github.io/2017/05/12/short-video-record-compose-export/">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231d1d1b'/%3E%3Cpath d='M18 17v30M46 17v30M18 32h28' stroke='%23f2eee6' stroke-width='7'/%3E%3Ccircle cx='47' cy='17' r='6' fill='%23c84a32'/%3E%3C/svg%3E">
+  <link rel="alternate" type="application/atom+xml" title="Harris Han" href="/atom.xml">
+  <link rel="stylesheet" href="/css/style.css?v=20261218">
+  <meta property="og:type" content="article">
+  <meta property="article:published_time" content="2017-05-12">
+</head>
+<body class="post-page">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="masthead">
+    <a class="wordmark" href="/" aria-label="Harris Han 首页">Harris Han<span class="wordmark-mark">.</span></a>
+    <nav class="primary-nav" aria-label="主导航"><a href="/">首页</a><a class="is-current" aria-current="page" href="/archives/">文章</a><a href="/aboutme/">经历</a><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer">GitHub ↗</a></nav>
+  </header>
+  <main id="main" class="shell">
+    <article class="post">
+      <header class="post-head">
+        <p class="post-meta"><time datetime="2017-05-12">2017.05.12</time><span>·</span><a href="/archives/#ngs">NGS 时期</a><span>·</span>约 23 分钟</p>
+        <h1>短视频录制与合成：AVAssetWriter 写滤镜帧、音画同步、分段拼接与导出</h1>
+        <p class="post-dek">分段录制短视频：AVAssetWriter 写入滤镜帧、按采集时间戳做音画同步，再用 Composition 拼接并直通导出。</p>
+        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#AVFoundation">AVFoundation</a><a class="tag" href="/tags/#短视频">短视频</a><a class="tag" href="/tags/#Swift">Swift</a></p>
+      </header>
+      <div class="prose">
+<p>相机 App 里加了一个动态短视频功能：按住录制、松手暂停，可以分好几段拍，总长十几秒，取景时的实时滤镜要原样进成片，最后拼成一个文件，压到合适的体积再保存或分享。<code>AVCaptureMovieFileOutput</code> 用起来最简单，但它只能录摄像头的原始画面，滤镜进不去，所以录制这一层只能自己用 <code>AVAssetWriter</code> 写。这篇把整条链路和踩过的坑整理一下，代码是 Swift 3。</p>
+
+<h2>整体链路</h2>
+<p>数据流是这样的：</p>
+<ol>
+<li><code>AVCaptureVideoDataOutput</code> 和 <code>AVCaptureAudioDataOutput</code> 同时挂在同一个 session 上，分别回调视频帧和音频采样，每个 <code>CMSampleBuffer</code> 都带着时间戳。</li>
+<li>视频帧送进 GPU 跑滤镜，结果渲染到一个 <code>CVPixelBuffer</code> 里。</li>
+<li>滤镜后的 pixel buffer 通过 <code>AVAssetWriterInputPixelBufferAdaptor</code> 交给编码器；音频采样原样交给音频的 writer input。</li>
+<li>每按一次录制就是一个独立片段，对应一个独立的 mp4 文件。</li>
+<li>录完后用 <code>AVMutableComposition</code> 把片段首尾相接，<code>AVAssetExportSession</code> 导出成一个文件。</li>
+</ol>
+<p>第 2 步里的关键是不要让滤镜结果回到 CPU。做法是从 adaptor 的 <code>pixelBufferPool</code> 里取 pixel buffer，用 <code>CVOpenGLESTextureCacheCreateTextureFromImage</code> 把它包装成纹理，作为滤镜最后一步的渲染目标，GPU 直接把结果写进编码器要用的内存。GPUImage 的 <code>GPUImageMovieWriter</code> 内部也是这个思路，我们因为要控制分段和时间戳，自己写了一个精简版。</p>
+
+<h2>配置 AVAssetWriter</h2>
+<p>短视频的分辨率我们定在竖屏 720×1280，编码参数直接在录制阶段就定好，后面拼接时就可以不再重新编码，这一点后面会讲为什么重要。</p>
+<pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">func</span> makeWriter(url: <span class="tk-t">URL</span>) <span class="tk-k">throws</span> -&gt; (<span class="tk-t">AVAssetWriter</span>, <span class="tk-t">AVAssetWriterInput</span>, <span class="tk-t">AVAssetWriterInput</span>, <span class="tk-t">AVAssetWriterInputPixelBufferAdaptor</span>) {
+    <span class="tk-k">try</span>? <span class="tk-t">FileManager</span>.<span class="tk-k">default</span>.removeItem(at: url) <span class="tk-c">// 文件已存在会直接失败</span>
+    <span class="tk-k">let</span> writer = <span class="tk-k">try</span> <span class="tk-t">AVAssetWriter</span>(outputURL: url, fileType: <span class="tk-t">AVFileTypeMPEG4</span>)
+
+    <span class="tk-k">let</span> videoSettings: [<span class="tk-t">String</span>: <span class="tk-t">Any</span>] = [
+        <span class="tk-t">AVVideoCodecKey</span>: <span class="tk-t">AVVideoCodecH264</span>,
+        <span class="tk-t">AVVideoWidthKey</span>: <span class="tk-n">720</span>,
+        <span class="tk-t">AVVideoHeightKey</span>: <span class="tk-n">1280</span>,
+        <span class="tk-t">AVVideoCompressionPropertiesKey</span>: [
+            <span class="tk-t">AVVideoAverageBitRateKey</span>: 3_000_000,
+            <span class="tk-t">AVVideoProfileLevelKey</span>: <span class="tk-t">AVVideoProfileLevelH264HighAutoLevel</span>,
+            <span class="tk-t">AVVideoMaxKeyFrameIntervalKey</span>: <span class="tk-n">30</span>
+        ]
+    ]
+    <span class="tk-k">let</span> videoInput = <span class="tk-t">AVAssetWriterInput</span>(mediaType: <span class="tk-t">AVMediaTypeVideo</span>, outputSettings: videoSettings)
+    videoInput.expectsMediaDataInRealTime = <span class="tk-k">true</span>
+
+    <span class="tk-k">let</span> adaptor = <span class="tk-t">AVAssetWriterInputPixelBufferAdaptor</span>(
+        assetWriterInput: videoInput,
+        sourcePixelBufferAttributes: [
+            kCVPixelBufferPixelFormatTypeKey <span class="tk-k">as</span> <span class="tk-t">String</span>: kCVPixelFormatType_32BGRA,
+            kCVPixelBufferWidthKey <span class="tk-k">as</span> <span class="tk-t">String</span>: <span class="tk-n">720</span>,
+            kCVPixelBufferHeightKey <span class="tk-k">as</span> <span class="tk-t">String</span>: <span class="tk-n">1280</span>,
+            kCVPixelBufferOpenGLESCompatibilityKey <span class="tk-k">as</span> <span class="tk-t">String</span>: <span class="tk-k">true</span>
+        ])
+
+    <span class="tk-k">let</span> audioSettings: [<span class="tk-t">String</span>: <span class="tk-t">Any</span>] = [
+        <span class="tk-t">AVFormatIDKey</span>: kAudioFormatMPEG4AAC,
+        <span class="tk-t">AVNumberOfChannelsKey</span>: <span class="tk-n">1</span>,
+        <span class="tk-t">AVSampleRateKey</span>: 44_100,
+        <span class="tk-t">AVEncoderBitRateKey</span>: 64_000
+    ]
+    <span class="tk-k">let</span> audioInput = <span class="tk-t">AVAssetWriterInput</span>(mediaType: <span class="tk-t">AVMediaTypeAudio</span>, outputSettings: audioSettings)
+    audioInput.expectsMediaDataInRealTime = <span class="tk-k">true</span>
+
+    <span class="tk-k">if</span> writer.canAdd(videoInput) { writer.add(videoInput) }
+    <span class="tk-k">if</span> writer.canAdd(audioInput) { writer.add(audioInput) }
+    <span class="tk-k">return</span> (writer, videoInput, audioInput, adaptor)
+}</code></pre>
+<p><code>expectsMediaDataInRealTime</code> 必须设成 true，否则编码器会按离线转码的方式调度，实时录制时更容易出现 <code>isReadyForMoreMediaData</code> 为 false 的情况。码率 3Mbps 对 720p 的短视频来说清晰度够用，十几秒的成片在 5MB 左右。</p>
+
+<h2>音画同步：时间戳从哪里来</h2>
+<p>最早一版录出来的视频，声音比画面早了小半秒，而且越往后越明显。查下来是两个问题：一是我用"开始录制的时刻"自己算时间戳，而不是用 sample buffer 自带的时间戳；二是 writer 的 session 是从第一个到达的采样开始的，而第一个到达的往往是音频。</p>
+<p>正确的理解是：同一个 <code>AVCaptureSession</code> 产出的音频和视频采样，时间戳都基于同一个主时钟（session 的 <code>masterClock</code>），天然是对齐的，只要原样把 presentation timestamp 交给 writer，同步就是对的。我们要做的只有一件事：用第一帧视频的时间戳开启 writer 的 session，在这之前到达的音频直接丢弃，这样成片的第一帧就是画面，不会出现开头一段黑屏只有声音。</p>
+<pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-c">// 视频和音频回调都派发到同一个串行队列 writingQueue 上处理</span>
+<span class="tk-k">func</span> appendVideo(_ pixelBuffer: <span class="tk-t">CVPixelBuffer</span>, at pts: <span class="tk-t">CMTime</span>) {
+    <span class="tk-k">guard</span> isRecording <span class="tk-k">else</span> { <span class="tk-k">return</span> }
+    <span class="tk-k">if</span> !sessionStarted {
+        writer.startWriting()
+        writer.startSession(atSourceTime: pts) <span class="tk-c">// 以第一帧视频为起点</span>
+        sessionStarted = <span class="tk-k">true</span>
+    }
+    <span class="tk-k">guard</span> videoInput.isReadyForMoreMediaData <span class="tk-k">else</span> { <span class="tk-k">return</span> } <span class="tk-c">// 编码器忙就丢帧，绝不阻塞</span>
+    <span class="tk-k">if</span> !adaptor.append(pixelBuffer, withPresentationTime: pts) {
+        print(<span class="tk-s">"append video failed: \(String(describing: writer.error))"</span>)
+    }
+    lastVideoTime = pts
+}
+
+<span class="tk-k">func</span> appendAudio(_ sampleBuffer: <span class="tk-t">CMSampleBuffer</span>) {
+    <span class="tk-k">guard</span> isRecording, sessionStarted <span class="tk-k">else</span> { <span class="tk-k">return</span> } <span class="tk-c">// 第一帧视频之前的音频丢掉</span>
+    <span class="tk-k">if</span> audioInput.isReadyForMoreMediaData {
+        audioInput.append(sampleBuffer)
+    }
+}
+
+<span class="tk-k">func</span> finishSegment(completion: <span class="tk-k">@escaping</span> (<span class="tk-t">URL</span>?) -&gt; <span class="tk-t">Void</span>) {
+    writingQueue.<span class="tk-k">async</span> {
+        <span class="tk-k">self</span>.isRecording = <span class="tk-k">false</span>
+        <span class="tk-k">guard</span> <span class="tk-k">self</span>.sessionStarted <span class="tk-k">else</span> { completion(<span class="tk-k">nil</span>); <span class="tk-k">return</span> } <span class="tk-c">// 按得太短，一帧都没写</span>
+        <span class="tk-k">self</span>.writer.endSession(atSourceTime: <span class="tk-k">self</span>.lastVideoTime)
+        <span class="tk-k">self</span>.videoInput.markAsFinished()
+        <span class="tk-k">self</span>.audioInput.markAsFinished()
+        <span class="tk-k">self</span>.writer.finishWriting {
+            completion(<span class="tk-k">self</span>.writer.status == .completed ? <span class="tk-k">self</span>.writer.outputURL : <span class="tk-k">nil</span>)
+        }
+    }
+}</code></pre>
+<p>这里有几个约束：音视频的 append 和 finish 必须在同一个串行队列上，否则可能在 <code>markAsFinished</code> 之后又 append 一帧，直接抛异常崩溃；<code>startWriting</code> 之后 adaptor 的 <code>pixelBufferPool</code> 才可用，在这之前取到的是 nil；<code>isReadyForMoreMediaData</code> 为 false 时只能丢帧，如果在采集回调里等待，会把采集队列也堵住，后面的帧全部积压。</p>
+<p>关于"暂停"，有两种做法：一种是同一个文件里把暂停期间的时间差从后续时间戳里减掉，音频的 sample buffer 要用 <code>CMSampleBufferCreateCopyWithNewTiming</code> 重建，容易出错；另一种是每段一个文件，最后拼接。我们选了后者，逻辑简单，还顺带支持了"删除上一段"。</p>
+
+<h2>拼接片段与导出</h2>
+<p>拼接用 <code>AVMutableComposition</code>，它只是一个"时间线描述"，把每个片段的轨道按顺序插入，本身不处理任何数据：</p>
+<pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">func</span> compose(_ urls: [<span class="tk-t">URL</span>]) <span class="tk-k">throws</span> -&gt; <span class="tk-t">AVMutableComposition</span> {
+    <span class="tk-k">let</span> composition = <span class="tk-t">AVMutableComposition</span>()
+    <span class="tk-k">let</span> videoTrack = composition.addMutableTrack(withMediaType: <span class="tk-t">AVMediaTypeVideo</span>,
+                                                 preferredTrackID: kCMPersistentTrackID_Invalid)
+    <span class="tk-k">let</span> audioTrack = composition.addMutableTrack(withMediaType: <span class="tk-t">AVMediaTypeAudio</span>,
+                                                 preferredTrackID: kCMPersistentTrackID_Invalid)
+    <span class="tk-k">var</span> cursor = kCMTimeZero
+    <span class="tk-k">for</span> url <span class="tk-k">in</span> urls {
+        <span class="tk-k">let</span> asset = <span class="tk-t">AVURLAsset</span>(url: url, options: [<span class="tk-t">AVURLAssetPreferPreciseDurationAndTimingKey</span>: <span class="tk-k">true</span>])
+        <span class="tk-k">guard</span> <span class="tk-k">let</span> v = asset.tracks(withMediaType: <span class="tk-t">AVMediaTypeVideo</span>).first <span class="tk-k">else</span> { <span class="tk-k">continue</span> }
+        <span class="tk-k">let</span> range = <span class="tk-t">CMTimeRange</span>(start: kCMTimeZero, duration: v.timeRange.duration)
+        <span class="tk-k">try</span> videoTrack.insertTimeRange(range, of: v, at: cursor)
+
+        <span class="tk-k">if</span> <span class="tk-k">let</span> a = asset.tracks(withMediaType: <span class="tk-t">AVMediaTypeAudio</span>).first {
+            <span class="tk-c">// 音频按视频时长截断，避免累积误差导致后面的片段越来越不同步</span>
+            <span class="tk-k">let</span> audioDuration = <span class="tk-t">CMTimeMinimum</span>(a.timeRange.duration, range.duration)
+            <span class="tk-k">try</span> audioTrack.insertTimeRange(<span class="tk-t">CMTimeRange</span>(start: kCMTimeZero, duration: audioDuration),
+                                           of: a, at: cursor)
+        }
+        cursor = <span class="tk-t">CMTimeAdd</span>(cursor, range.duration)
+    }
+    <span class="tk-k">return</span> composition
+}
+
+<span class="tk-k">func</span> export(_ composition: <span class="tk-t">AVComposition</span>, to url: <span class="tk-t">URL</span>, completion: <span class="tk-k">@escaping</span> (<span class="tk-t">Error</span>?) -&gt; <span class="tk-t">Void</span>) {
+    <span class="tk-k">guard</span> <span class="tk-k">let</span> session = <span class="tk-t">AVAssetExportSession</span>(asset: composition,
+                                             presetName: <span class="tk-t">AVAssetExportPresetPassthrough</span>) <span class="tk-k">else</span> {
+        completion(<span class="tk-t">NSError</span>(domain: <span class="tk-s">"VideoExport"</span>, code: -<span class="tk-n">1</span>, userInfo: <span class="tk-k">nil</span>))
+        <span class="tk-k">return</span>
+    }
+    session.outputURL = url
+    session.outputFileType = <span class="tk-t">AVFileTypeMPEG4</span>
+    session.shouldOptimizeForNetworkUse = <span class="tk-k">true</span> <span class="tk-c">// moov 前置，边下边播</span>
+    session.exportAsynchronously {
+        completion(session.status == .completed ? <span class="tk-k">nil</span> : session.error)
+    }
+}</code></pre>
+<p>注意导出用的是 <code>AVAssetExportPresetPassthrough</code>：因为每一段在录制时已经按同样的分辨率和码率编码好了，拼接只需要重新封装容器，不需要重新编码，十几秒的视频导出几乎是瞬间完成，画质也没有二次压缩损失。这就是前面"录制时就把编码参数定好"的原因。最早我们用的是 <code>AVAssetExportPreset1280x720</code>，每次导出要等好几秒，而且这个预设不能指定码率，导出的文件反而比原片还大。</p>
+<h2>真要压缩时：AVAssetReader + AVAssetWriter</h2>
+<p>Passthrough 解决的是"拍完直接存"的场景。但成片要上传分享时，3Mbps 对移动网络来说偏大，需要再压一次；或者要加背景音乐、贴纸水印（<code>AVMutableVideoComposition</code> 配合 <code>AVVideoCompositionCoreAnimationTool</code>），都绕不开重新编码。系统的 <code>AVAssetExportSession</code> 只能选预设，码率、关键帧间隔、Profile 都不能指定，所以控制体积只能自己用 <code>AVAssetReader</code> 解码、<code>AVAssetWriter</code> 重新编码。开源的 SDAVAssetExportSession 就是把这一套封装成了和系统 export session 类似的接口，下面是去掉音频后的核心循环：</p>
+<pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">func</span> transcode(_ asset: <span class="tk-t">AVAsset</span>, to url: <span class="tk-t">URL</span>, bitRate: <span class="tk-t">Int</span>,
+               completion: <span class="tk-k">@escaping</span> (<span class="tk-t">Bool</span>) -&gt; <span class="tk-t">Void</span>) <span class="tk-k">throws</span> {
+    <span class="tk-k">guard</span> <span class="tk-k">let</span> track = asset.tracks(withMediaType: <span class="tk-t">AVMediaTypeVideo</span>).first <span class="tk-k">else</span> {
+        completion(<span class="tk-k">false</span>); <span class="tk-k">return</span>
+    }
+    <span class="tk-k">let</span> reader = <span class="tk-k">try</span> <span class="tk-t">AVAssetReader</span>(asset: asset)
+    <span class="tk-k">let</span> output = <span class="tk-t">AVAssetReaderTrackOutput</span>(track: track, outputSettings: [
+        kCVPixelBufferPixelFormatTypeKey <span class="tk-k">as</span> <span class="tk-t">String</span>: kCVPixelFormatType_420YpCbCr8BiPlanarVideoRange
+    ])
+    reader.add(output)
+
+    <span class="tk-k">try</span>? <span class="tk-t">FileManager</span>.<span class="tk-k">default</span>.removeItem(at: url)
+    <span class="tk-k">let</span> writer = <span class="tk-k">try</span> <span class="tk-t">AVAssetWriter</span>(outputURL: url, fileType: <span class="tk-t">AVFileTypeMPEG4</span>)
+    <span class="tk-k">let</span> input = <span class="tk-t">AVAssetWriterInput</span>(mediaType: <span class="tk-t">AVMediaTypeVideo</span>, outputSettings: [
+        <span class="tk-t">AVVideoCodecKey</span>: <span class="tk-t">AVVideoCodecH264</span>,
+        <span class="tk-t">AVVideoWidthKey</span>: track.naturalSize.width,
+        <span class="tk-t">AVVideoHeightKey</span>: track.naturalSize.height,
+        <span class="tk-t">AVVideoCompressionPropertiesKey</span>: [<span class="tk-t">AVVideoAverageBitRateKey</span>: bitRate]
+    ])
+    input.transform = track.preferredTransform
+    writer.add(input)
+
+    reader.startReading()
+    writer.startWriting()
+    writer.startSession(atSourceTime: kCMTimeZero)
+    input.requestMediaDataWhenReady(on: <span class="tk-t">DispatchQueue</span>(label: <span class="tk-s">"video.transcode"</span>)) {
+        <span class="tk-k">while</span> input.isReadyForMoreMediaData {
+            <span class="tk-k">guard</span> <span class="tk-k">let</span> buffer = output.copyNextSampleBuffer() <span class="tk-k">else</span> {
+                input.markAsFinished()
+                writer.finishWriting {
+                    completion(reader.status == .completed &amp;&amp; writer.status == .completed)
+                }
+                <span class="tk-k">return</span>
+            }
+            input.append(buffer)
+        }
+    }
+}</code></pre>
+<p>这段代码有三个容易忽略的地方。第一，<code>copyNextSampleBuffer</code> 返回 nil 不一定是读完了，也可能是读取出错，所以结束时要同时检查 reader 的状态，否则一个只转了一半的文件也会被当成成功。第二，reader 输出用 420 YUV 格式，正好是 H.264 编码器原生吃的格式，比 BGRA 少一次颜色空间转换，转码速度能快不少。第三，音频要单独再开一对 output / input，用同样的方式泵数据，两路都 <code>markAsFinished</code> 之后才能 <code>finishWriting</code>，实际代码里用一个 <code>DispatchGroup</code> 等两路结束。码率我们按网络类型选：Wi-Fi 下保持原片，蜂窝网络压到 1.5Mbps 左右，720p 竖屏短视频在手机上看几乎没有区别，体积能省一半。</p>
+
+<h2>其他踩过的坑</h2>
+<ul>
+<li><strong>方向</strong>：采集出来的 buffer 默认是横的。我们把 video data output 的 connection 设置为 <code>.portrait</code>，让系统在采集阶段旋转好，这样写出来的文件不需要依赖 <code>preferredTransform</code>，各种播放器和上传后的服务端转码都不会出现视频躺倒的情况。</li>
+<li><strong>开头几帧发暗</strong>：刚开始录制或刚切换摄像头时，自动曝光还没收敛，前几帧偏暗偏色。切换摄像头后丢掉最初几帧再开放录制按钮。</li>
+<li><strong>音频会话</strong>：用户在听音乐时打开相机，默认配置会把音乐打断。把 <code>AVAudioSession</code> 设成 PlayAndRecord 并带上 <code>.mixWithOthers</code>，同时把 capture session 的 <code>automaticallyConfiguresApplicationAudioSession</code> 关掉，否则它会改掉我们的设置。</li>
+<li><strong>中断</strong>：录制中来电话或进后台，要立刻结束当前片段并正常 <code>finishWriting</code>，不然留下的是一个没有 moov 的坏文件，后面拼接时整段失败。</li>
+<li><strong>pixel buffer 池被耗尽</strong>：滤镜结果写进从 <code>pixelBufferPool</code> 取出的 buffer，如果哪一步把 buffer 多持有了一会儿（比如为了做封面图缓存了最后一帧），池子会越积越大，内存一路上涨，最后 <code>CVPixelBufferPoolCreatePixelBuffer</code> 返回错误、录制直接断掉。要截封面就把那一帧拷一份出来，别持有池里的 buffer。</li>
+<li><strong>帧率要锁</strong>：暗光下自动曝光会把快门时间拉长，采集帧率掉到十几帧，录出来的视频一卡一卡的。录制时用 device 的 <code>activeVideoMinFrameDuration</code> 和 <code>activeVideoMaxFrameDuration</code> 把帧率锁在 30，宁可画面暗一点、噪点多一点，也不要掉帧；拍照模式下再放开。</li>
+<li><strong>临时文件清理</strong>：每段一个文件，用户反复拍、反复删，临时目录里会留下很多孤儿片段。片段统一放在一个以本次拍摄为单位的目录里，导出成功或用户放弃时整个目录删掉，App 启动时再兜底清一次。</li>
+<li><strong>按得太短</strong>：按一下就松手，可能一帧视频都没写进去，<code>finishWriting</code> 会失败。片段太短直接丢弃，不加入片段列表。</li>
+</ul>
+
+<h2>小结</h2>
+<p>短视频这块，难点不在 API 用法，而在把时间和线程管住：时间戳永远用采集给的 PTS，以第一帧视频开启 session；音视频的写入、结束统一在一个串行队列；分段录制用"一段一个文件"代替时间戳偏移；录制阶段就把编码参数定死，拼接时直接 Passthrough。按这几条做下来，录制、拼接、导出都比较稳定，也为后面加音乐、加贴纸这些需求留出了空间。</p>
+      </div>
+    </article>
+    <nav class="pager" aria-label="上一篇 / 下一篇"><a class="pager-prev" href="/2017/03/15/objc-swift3-interop/"><span>← 更早</span>Objective-C 与 Swift 3 混编实践：从桥接头到命名迁移</a><a class="pager-next" href="/2017/06/28/如何自己实现值类型的Copy-On-Write/"><span>更新 →</span>如何自己实现值类型的 Copy-On-Write</a></nav>
+  </main>
+  <footer class="site-foot">
+    <p class="site-foot-name">Harris Han</p>
+    <p class="site-foot-tag">iOS, smart contracts &amp; on-chain payments.</p>
+    <nav class="site-foot-links" aria-label="联系方式"><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer me">GitHub ↗</a><a href="https://x.com/harris913957163" target="_blank" rel="noreferrer me">X ↗</a><a href="https://www.linkedin.com/in/harris-han-235942111/" target="_blank" rel="noreferrer me">LinkedIn ↗</a><a href="mailto:harrishanhui@gmail.com">Email</a><a href="/atom.xml">RSS</a></nav>
+  </footer>
+</body>
+</html>

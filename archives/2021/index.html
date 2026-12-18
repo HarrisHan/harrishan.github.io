@@ -4,12 +4,12 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <title>2021 年 — Harris Han</title>
-  <meta name="description" content="Harris Han 的技术博客：从 iOS 到智能合约与链上支付，记录实现细节、性能取舍和踩过的坑。">
+  <meta name="description" content="Harris Han 的技术博客：从 iOS 相机、视频到 Web3 钱包、智能合约与链上支付，记录实现细节、性能取舍和踩过的坑。">
   <meta name="author" content="Harris Han">
   <link rel="canonical" href="https://harrishan.github.io/archives/2021/">
   <meta property="og:site_name" content="Harris Han">
   <meta property="og:title" content="2021 年">
-  <meta property="og:description" content="Harris Han 的技术博客：从 iOS 到智能合约与链上支付，记录实现细节、性能取舍和踩过的坑。">
+  <meta property="og:description" content="Harris Han 的技术博客：从 iOS 相机、视频到 Web3 钱包、智能合约与链上支付，记录实现细节、性能取舍和踩过的坑。">
   <meta property="og:url" content="https://harrishan.github.io/archives/2021/">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231d1d1b'/%3E%3Cpath d='M18 17v30M46 17v30M18 32h28' stroke='%23f2eee6' stroke-width='7'/%3E%3Ccircle cx='47' cy='17' r='6' fill='%23c84a32'/%3E%3C/svg%3E">
   <link rel="alternate" type="application/atom+xml" title="Harris Han" href="/atom.xml">
@@ -28,21 +28,39 @@
     </section>
     <section class="era-group">
       <div class="note-list">
+      <a class="note" href="/2021/12/10/vertical-feed-player-pool-design/">
+        <time datetime="2021-12-10">2021.12.10</time>
+        <div>
+          <h3>竖屏短视频 Feed 的播放器设计：复用池、预加载与边下边播</h3>
+          <p>在一个视频 App 里做竖屏上下滑 Feed：用播放器池控制实例和解码器数量，预加载下一条，选对切换时机，再用 AVAssetResourceLoaderDelegate 做边下边播缓存。</p>
+          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>AVFoundation</span><span>短视频</span><span>性能优化</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
       <a class="note" href="/2021/11/19/new-ios-app-infrastructure-checklist/">
         <time datetime="2021-11-19">2021.11.19</time>
         <div>
           <h3>从零启动一个新 App 的工程基建清单</h3>
           <p>从零搭一个新 iOS App 时第一个月该先做的工程基建：项目结构、依赖管理选型、网络层、日志与崩溃收集、CI 与发版流程。</p>
-          <p class="note-meta"><span class="note-era">爱奇艺</span><span>iOS</span><span>Swift</span><span>CI/CD</span><span>工程化</span></p>
+          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>Swift</span><span>CI/CD</span><span>工程化</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2021/09/17/avplayer-hls-startup-optimization/">
+        <time datetime="2021-09-17">2021.09.17</time>
+        <div>
+          <h3>AVPlayer 起播优化：把 HLS 首帧耗时拆开来看</h3>
+          <p>在一个视频 App 里优化 AVPlayer 起播：拆解 HLS 首帧链路，调整缓冲与等待策略，提前创建 AVURLAsset，并把首帧和卡顿埋点做准。</p>
+          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>AVFoundation</span><span>HLS</span><span>性能优化</span></p>
         </div>
         <span class="note-arrow" aria-hidden="true">↗</span>
       </a>
       <a class="note" href="/2021/07/16/ios-business-plugin-decoupling/">
         <time datetime="2021-07-16">2021.07.16</time>
         <div>
-          <h3>在超大 App 里做业务插件：电商模块的解耦方式</h3>
-          <p>在一个体量很大的主 App 里接入电商业务插件：协议注册、路由、启动期按需初始化、二进制化与编译提速的做法和踩过的坑。</p>
-          <p class="note-meta"><span class="note-era">爱奇艺</span><span>iOS</span><span>模块化</span><span>Objective-C</span><span>CocoaPods</span></p>
+          <h3>在超大 App 里做业务插件：播放页周边模块的解耦方式</h3>
+          <p>在一个体量很大的视频 App 里，把播放页周边的互动、推荐卡片等业务做成插件：协议注册、路由、启动期按需初始化、二进制化与编译提速的做法和坑。</p>
+          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>模块化</span><span>Objective-C</span><span>CocoaPods</span></p>
         </div>
         <span class="note-arrow" aria-hidden="true">↗</span>
       </a>
@@ -51,7 +69,7 @@
         <div>
           <h3>Flutter 2 空安全迁移实录</h3>
           <p>Flutter 2 发布后我们把基础库迁到空安全的过程：依赖升级顺序、dart migrate 的用法、late 与 ! 的取舍，以及混合模式下怎么跑。</p>
-          <p class="note-meta"><span class="note-era">孩子王</span><span>Flutter</span><span>Dart</span><span>空安全</span></p>
+          <p class="note-meta"><span class="note-era">Kidswant</span><span>Flutter</span><span>Dart</span><span>空安全</span></p>
         </div>
         <span class="note-arrow" aria-hidden="true">↗</span>
       </a>

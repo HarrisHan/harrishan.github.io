@@ -26,7 +26,7 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2021-03-26">2021.03.26</time><span>·</span><a href="/archives/#kidswant">孩子王 时期</a><span>·</span>约 7 分钟</p>
+        <p class="post-meta"><time datetime="2021-03-26">2021.03.26</time><span>·</span><a href="/archives/#kidswant">Kidswant 时期</a><span>·</span>约 7 分钟</p>
         <h1>Flutter 2 空安全迁移实录</h1>
         <p class="post-dek">Flutter 2 发布后我们把基础库迁到空安全的过程：依赖升级顺序、dart migrate 的用法、late 与 ! 的取舍，以及混合模式下怎么跑。</p>
         <p class="post-tags"><a class="tag" href="/tags/#Flutter">Flutter</a><a class="tag" href="/tags/#Dart">Dart</a><a class="tag" href="/tags/#空安全">空安全</a></p>
@@ -112,7 +112,7 @@ flutter build ios --no-sound-null-safety
 <p>空安全迁移的工作量大头不在改语法，而在重新审视每个 API 的契约：这个值到底能不能为 null，为 null 意味着什么。工具能帮你推断，但不能替你决定。按依赖顺序自底向上、给工具加提示而不是盲目接受、限制 <code>!</code> 的使用范围，这三点做到，迁移后的代码会比迁移前清晰不少。</p>
       </div>
     </article>
-    <nav class="pager" aria-label="上一篇 / 下一篇"><a class="pager-prev" href="/2020/09/10/flutter-add-to-app-ios/"><span>← 更早</span>Flutter add-to-app：在已有 iOS 工程里集成 Flutter 模块</a><a class="pager-next" href="/2021/07/16/ios-business-plugin-decoupling/"><span>更新 →</span>在超大 App 里做业务插件：电商模块的解耦方式</a></nav>
+    <nav class="pager" aria-label="上一篇 / 下一篇"><a class="pager-prev" href="/2020/09/10/flutter-add-to-app-ios/"><span>← 更早</span>Flutter add-to-app：在已有 iOS 工程里集成 Flutter 模块</a><a class="pager-next" href="/2021/07/16/ios-business-plugin-decoupling/"><span>更新 →</span>在超大 App 里做业务插件：播放页周边模块的解耦方式</a></nav>
   </main>
   <footer class="site-foot">
     <p class="site-foot-name">Harris Han</p>

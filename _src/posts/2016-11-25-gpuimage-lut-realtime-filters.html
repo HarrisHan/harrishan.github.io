@@ -1,0 +1,106 @@
+<!--
+{"title": "实时滤镜怎么做：GPUImage 滤镜链、LUT 风格滤镜与上百款滤镜的工程化", "date": "2016-11-25", "slug": "gpuimage-lut-realtime-filters", "tags": ["iOS", "GPUImage", "OpenGL ES", "滤镜", "性能"], "summary": "从 GPUImage 的滤镜链讲到用 LUT 颜色查找表批量做风格滤镜，再到滤镜配置化、缩略图生成和预览时的性能与发热控制。"}
+-->
+<p>相机做完之后，下一个需求是实时滤镜：取景框里看到的就是加了滤镜的画面，左右滑动切换风格，拍出来的照片和预览一致，而且滤镜要多，后面还要能不发版就上新滤镜。这篇记录我们是怎么基于 GPUImage 把这件事做下来的，重点是 LUT 风格滤镜和"上百款滤镜"的工程化，以及预览时的性能和发热。</p>
+
+<h2>GPUImage 的滤镜链是怎么跑的</h2>
+<p>实时滤镜只能在 GPU 上做。一帧 720p 的画面有将近一百万个像素，每秒 30 帧，用 CPU 逐像素算颜色是不可能的。GPUImage（Brad Larson 写的 Objective-C 库）把 OpenGL ES 那一套封装成了一条"管道"：</p>
+<ul>
+<li><strong>数据源</strong>：<code>GPUImageVideoCamera</code> / <code>GPUImageStillCamera</code> 从摄像头拿 CVPixelBuffer，通过 <code>CVOpenGLESTextureCache</code> 直接映射成纹理，没有内存拷贝；<code>GPUImagePicture</code> 把一张 UIImage 上传成纹理。</li>
+<li><strong>滤镜</strong>：每个 <code>GPUImageFilter</code> 就是一个片元着色器，输入纹理，渲染到一块离屏 framebuffer，输出新的纹理。</li>
+<li><strong>终点</strong>：<code>GPUImageView</code> 上屏，<code>GPUImageMovieWriter</code> 写文件。</li>
+</ul>
+<p>它们之间用 <code>addTarget:</code> 串起来，一帧画面从相机出发，沿着 target 链一路往下传。所有 OpenGL 调用都在 GPUImage 自己的串行队列（videoProcessingQueue）上执行，framebuffer 有一个缓存池按尺寸复用。理解这一点对后面排查问题很重要：每多一个滤镜，就多一次"读纹理 - 跑着色器 - 写 framebuffer"的完整渲染过程，滤镜链越长，带宽和功耗越高。</p>
+
+<h2>为什么风格滤镜用 LUT</h2>
+<p>设计师给的风格滤镜，往往是在 Photoshop 或 Lightroom 里调出来的：曲线、色相饱和度、色彩平衡、可选颜色叠了好几层。如果每一层都用一个 GPUImage 滤镜去还原，不光链路长，而且 GPUImage 的曲线、可选颜色和 PS 的算法并不完全一样，调出来总是差一点。</p>
+<p>LUT（Lookup Table，颜色查找表）换了个思路：这些调整都是"输入一个颜色，输出一个颜色"的全局映射，和像素在哪儿无关。那就干脆把这个映射提前算好存成一张表，运行时查表。RGB 每个通道 256 级，完整的表太大，所以通常只采样 64 级，做成一张 512×512 的 PNG：按蓝色分成 64 个小格（8×8 排列），每个小格 64×64，横向是红、纵向是绿。</p>
+<p>制作流程很简单：我们给设计师一张"原色表"（GPUImage 自带的 lookup.png，查它等于不变），设计师把调色图层原样套到这张图上，导出 PNG 交给我们，一个滤镜就做完了。设计师调 PS 里的效果，我们零代码上线，这是 LUT 方案最大的价值。</p>
+<p>查表的着色器本身也不复杂，GPUImageLookupFilter 的核心逻辑如下：先用蓝色定位到相邻的两个小格，在小格内用红绿坐标取色，再按蓝色的小数部分在两个格子之间插值，避免出现色阶断层。</p>
+<pre><code class="language-glsl">varying highp vec2 textureCoordinate;
+uniform sampler2D inputImageTexture;   // 原图
+uniform sampler2D inputImageTexture2;  // 512x512 的 LUT
+uniform lowp float intensity;
+
+void main() {
+    highp vec4 color = texture2D(inputImageTexture, textureCoordinate);
+    highp float blue = color.b * 63.0;
+
+    highp vec2 quad1;
+    quad1.y = floor(floor(blue) / 8.0);
+    quad1.x = floor(blue) - quad1.y * 8.0;
+    highp vec2 quad2;
+    quad2.y = floor(ceil(blue) / 8.0);
+    quad2.x = ceil(blue) - quad2.y * 8.0;
+
+    // 0.5/512 是半个像素的偏移，保证采样落在格子中心
+    highp vec2 pos1 = quad1 * 0.125 + 0.5 / 512.0 + (0.125 - 1.0 / 512.0) * color.rg;
+    highp vec2 pos2 = quad2 * 0.125 + 0.5 / 512.0 + (0.125 - 1.0 / 512.0) * color.rg;
+
+    lowp vec4 c1 = texture2D(inputImageTexture2, pos1);
+    lowp vec4 c2 = texture2D(inputImageTexture2, pos2);
+    lowp vec4 mapped = mix(c1, c2, fract(blue));
+    gl_FragColor = mix(color, vec4(mapped.rgb, color.a), intensity);
+}</code></pre>
+<p>为什么 64 级就够用？因为红、绿两个方向是靠纹理本身的线性过滤在相邻格点之间插值的，蓝色方向则由着色器里的 <code>mix</code> 手动插值，三个通道都是连续的，肉眼看不出 256 级和 64 级的区别。反过来也说明，LUT 纹理一定要用 <code>GL_LINEAR</code> 采样、不能开 mipmap，也不能被缩放，否则相邻小格的颜色会互相串，出现明显的色带。我们把 LUT 加载的路径单独写死成"原图尺寸、不压缩、不缩放"，避免某天有人在图片资源统一处理时把它当普通图片压一遍。</p>
+<p><code>intensity</code> 顺手实现了"滤镜强度"滑杆：0 是原图，1 是完整效果，中间线性混合。</p>
+<p>LUT 有两个限制要提前跟设计师说清楚。第一，它只能表达全局的颜色映射，暗角、颗粒、漏光、模糊、锐化这些和位置相关的效果做不进去，必须单独实现。第二，导出时要关掉色彩管理、用 PNG 而不是 JPEG，否则色彩配置文件转换或压缩会把表弄脏，表现为暗部偏色或者出现色块。我们早期就遇到过几个滤镜整体偏色，查下来是导出时嵌入了显示器的色彩配置文件，表被转换过一次。</p>
+
+<h2>上百款滤镜的工程化</h2>
+<p>滤镜数量一多，"一个滤镜写一个类"的方式就撑不住了。我们的做法是把滤镜变成数据：每个滤镜是一份描述，包括 id、名称、LUT 文件、默认强度，可选的暗角参数和叠加纹理（漏光、纸纹这类用混合模式叠上去的图）。客户端只有一个通用的构建器，读描述，拼出滤镜组。内置的滤镜随包发布，新滤镜打成"滤镜包"从服务器下载，zip 包带版本号和校验值，下载解压后注册进本地的滤镜列表，不需要发版。</p>
+<p>LUT 滤镜组的写法参考了 GPUImage 里 <code>GPUImageAmatorkaFilter</code> 的实现，用一个 <code>GPUImageFilterGroup</code> 把 LUT 图片源和查表滤镜包在一起，对外看起来就是一个普通滤镜：</p>
+<pre><code class="language-objc">@interface LUTFilterGroup : GPUImageFilterGroup
+- (instancetype)initWithLookupImage:(UIImage *)lut intensity:(CGFloat)intensity;
+@end
+
+@implementation LUTFilterGroup {
+    GPUImagePicture *_lookupSource;
+}
+
+- (instancetype)initWithLookupImage:(UIImage *)lut intensity:(CGFloat)intensity {
+    if (!(self = [super init])) { return nil; }
+
+    GPUImageLookupFilter *lookup = [[GPUImageLookupFilter alloc] init];
+    lookup.intensity = intensity;
+    [self addFilter:lookup];
+
+    _lookupSource = [[GPUImagePicture alloc] initWithImage:lut];
+    [_lookupSource addTarget:lookup atTextureLocation:1]; // 第二个输入纹理
+    [_lookupSource processImage];
+
+    self.initialFilters = @[lookup];
+    self.terminalFilter = lookup;
+    return self;
+}
+@end
+
+// 切换滤镜：必须在 GPUImage 的处理队列上改链路
+- (void)switchToFilter:(GPUImageOutput&lt;GPUImageInput&gt; *)filter {
+    runSynchronouslyOnVideoProcessingQueue(^{
+        [self.camera removeAllTargets];
+        [self.currentFilter removeAllTargets];
+        [self.camera addTarget:filter];
+        [filter addTarget:self.previewView];
+        self.currentFilter = filter;
+    });
+}</code></pre>
+<p>有几个点是实际跑起来之后才改的：</p>
+<ul>
+<li><strong>LUT 图片要缓存</strong>：每次切换都从磁盘读 PNG、解码、上传纹理，左右快速滑动时能看到明显的顿挫。我们用 NSCache 缓存当前、前一个、后一个三个滤镜组，滑动时提前准备好下一个。</li>
+<li><strong>改链路要在处理队列上</strong>：在主线程直接 <code>removeAllTargets</code>，偶发崩在 GPUImage 内部，原因是处理队列正好在用这条链渲染。统一包进 <code>runSynchronouslyOnVideoProcessingQueue</code> 之后就没再出现。</li>
+<li><strong>滤镜缩略图离线生成</strong>：滤镜列表底部那一排小预览，最早是每个缩略图挂一条实时链，十几个同时渲染，手机烫得厉害。改成拍到第一帧时截一张 100 像素宽的小图，在后台用 <code>GPUImagePicture</code> 逐个跑一遍滤镜生成静态缩略图，只在切换场景时刷新一次。</li>
+</ul>
+
+<h2>预览、成片和性能</h2>
+<p>预览和成片要分开考虑。预览只要看起来对，用 <code>AVCaptureSessionPreset1280x720</code> 就够了，片元着色器的开销和像素数成正比，换成 Photo 档位预览帧数会掉。成片则是拍照时拿原始 JPEG，再用 <code>GPUImagePicture</code> 离线跑同一个滤镜组，这样预览和成片用的是同一份 LUT、同一个强度，效果一致。离线处理大图时要注意纹理尺寸上限：<code>GPUImagePicture</code> 遇到超过 <code>[GPUImageContext maximumTextureSizeForThisDevice]</code> 的图会自动缩小再上传，老机型上限只有 2048 或 4096，成片分辨率会被悄悄压小。我们在处理前先自己判断一次：纯 LUT 这种逐像素的滤镜可以分块处理再拼回去，保住原尺寸；暗角这类和位置有关的效果不能简单分块，只能接受缩小。</p>
+<p>发热是实时滤镜绕不开的问题。摄像头本身就是耗电大户，再加上 GPU 每秒几十次全屏渲染，用户在相机页停留几分钟手机就开始烫，严重时系统还会降频。我们做了这些事：</p>
+<ul>
+<li><strong>合并 pass</strong>：LUT、暗角、叠加纹理原本是三个滤镜，合并成一个自定义着色器，一帧只渲染一次，省掉两次 framebuffer 的读写，这是效果最明显的一项。</li>
+<li><strong>不做 CPU 回读</strong>：每帧调用 <code>imageFromCurrentFramebuffer</code> 做人脸检测之类的事情代价很高，GPU 到 CPU 的回读会让管线停顿，能不回读就不回读。</li>
+<li><strong>降帧</strong>：用户长时间不操作时把 <code>frameRate</code> 降到 24 甚至 15，有操作再恢复。</li>
+<li><strong>进后台立刻停</strong>：iOS 不允许后台执行 OpenGL ES 命令，违反会被系统直接杀掉，崩溃栈里能看到 <code>gpus_ReturnNotPermittedKillClient</code>。在 <code>applicationWillResignActive</code> 里停相机、调用 <code>glFinish()</code>，回到前台再启动。</li>
+<li><strong>离开相机页清缓存</strong>：GPUImage 的 framebuffer 缓存池按尺寸复用，预览和成片尺寸不同，频繁切换后会攒下不少大块 framebuffer。它收到内存警告时会自己清理，但离开相机页时不会，我们在退出时主动调用 <code>[[GPUImageContext sharedFramebufferCache] purgeAllUnassignedFramebuffers]</code>。</li>
+</ul>
+
+<h2>小结</h2>
+<p>回头看，实时滤镜最关键的决策是用 LUT 承载"风格"：设计师在熟悉的工具里调色，我们只交付一个通用的查表着色器和一套滤镜描述格式，上新滤镜从写代码变成了上传文件。剩下的工作是工程上的：改链路注意线程、资源做缓存和预加载、多个效果合并成一个 pass、预览和成片分开处理。这套东西搭好之后，下一步把带滤镜的帧写进视频文件，就可以做短视频拍摄了。</p>

@@ -3,13 +3,13 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>在超大 App 里做业务插件：电商模块的解耦方式 — Harris Han</title>
-  <meta name="description" content="在一个体量很大的主 App 里接入电商业务插件：协议注册、路由、启动期按需初始化、二进制化与编译提速的做法和踩过的坑。">
+  <title>在超大 App 里做业务插件：播放页周边模块的解耦方式 — Harris Han</title>
+  <meta name="description" content="在一个体量很大的视频 App 里，把播放页周边的互动、推荐卡片等业务做成插件：协议注册、路由、启动期按需初始化、二进制化与编译提速的做法和坑。">
   <meta name="author" content="Harris Han">
   <link rel="canonical" href="https://harrishan.github.io/2021/07/16/ios-business-plugin-decoupling/">
   <meta property="og:site_name" content="Harris Han">
-  <meta property="og:title" content="在超大 App 里做业务插件：电商模块的解耦方式">
-  <meta property="og:description" content="在一个体量很大的主 App 里接入电商业务插件：协议注册、路由、启动期按需初始化、二进制化与编译提速的做法和踩过的坑。">
+  <meta property="og:title" content="在超大 App 里做业务插件：播放页周边模块的解耦方式">
+  <meta property="og:description" content="在一个体量很大的视频 App 里，把播放页周边的互动、推荐卡片等业务做成插件：协议注册、路由、启动期按需初始化、二进制化与编译提速的做法和坑。">
   <meta property="og:url" content="https://harrishan.github.io/2021/07/16/ios-business-plugin-decoupling/">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231d1d1b'/%3E%3Cpath d='M18 17v30M46 17v30M18 32h28' stroke='%23f2eee6' stroke-width='7'/%3E%3Ccircle cx='47' cy='17' r='6' fill='%23c84a32'/%3E%3C/svg%3E">
   <link rel="alternate" type="application/atom+xml" title="Harris Han" href="/atom.xml">
@@ -26,38 +26,38 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2021-07-16">2021.07.16</time><span>·</span><a href="/archives/#iqiyi">爱奇艺 时期</a><span>·</span>约 15 分钟</p>
-        <h1>在超大 App 里做业务插件：电商模块的解耦方式</h1>
-        <p class="post-dek">在一个体量很大的主 App 里接入电商业务插件：协议注册、路由、启动期按需初始化、二进制化与编译提速的做法和踩过的坑。</p>
+        <p class="post-meta"><time datetime="2021-07-16">2021.07.16</time><span>·</span><a href="/archives/#iqiyi">iQIYI 时期</a><span>·</span>约 15 分钟</p>
+        <h1>在超大 App 里做业务插件：播放页周边模块的解耦方式</h1>
+        <p class="post-dek">在一个体量很大的视频 App 里，把播放页周边的互动、推荐卡片等业务做成插件：协议注册、路由、启动期按需初始化、二进制化与编译提速的做法和坑。</p>
         <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#模块化">模块化</a><a class="tag" href="/tags/#Objective-C">Objective-C</a><a class="tag" href="/tags/#CocoaPods">CocoaPods</a></p>
       </header>
       <div class="prose">
-<p>这几个月在做的事情，是把一套电商能力以"插件"的形式放进一个已经非常庞大的主 App 里。主工程由很多业务 Pod 组成，代码量很大，任何一个业务团队都不可能也不应该去改主工程的启动流程、首页结构或者别人的模块。电商这边要做到的是：我们自己的代码可以独立开发、独立编译、独立出包，主工程只需要在 Podfile 里多一行依赖，就能把商品详情、购物车、下单这些页面接进来。</p>
+<p>这几个月在做的事情，是把播放页周边的一批业务能力以"插件"的形式放进一个已经非常庞大的视频 App 里。播放页是整个 App 最核心、改动最敏感的地方：播放器内核、控制层、手势、弹幕各有归属，而围绕它的业务——互动玩法（投票、答题、浮层活动）、相关推荐卡片、播放结束后的接续面板——迭代频率远高于播放器本身。主工程由很多业务 Pod 组成，任何一个业务团队都不可能也不应该去改主工程的启动流程、播放页结构或者别人的模块。我们要做到的是：插件代码可以独立开发、独立编译、独立出包，主工程只需要在 Podfile 里多一行依赖，播放页只暴露几个挂载点，插件就能把自己的浮层和页面接进来。</p>
 <p>这篇把我们落地下来的几件事记一下：模块之间怎么互相调用、页面怎么跳转、启动时怎么不拖慢主 App、以及怎么让编译时间不再随业务一起膨胀。</p>
 
 <h2>一、模块间调用：协议 + 注册表，而不是直接 import</h2>
-<p>最开始最直觉的写法是：主 App 要展示一个"商品卡片"，就直接 <code>#import "ECGoodsCardView.h"</code>。这样一来主工程就编译期依赖了电商的头文件，电商一改接口，所有引用方都要跟着重编，更糟的是循环依赖会慢慢长出来——电商要用登录，登录模块又想展示一个电商入口。</p>
+<p>最开始最直觉的写法是：播放页要展示一张"推荐卡片"，就直接 <code>#import "PLRecommendCardView.h"</code>。这样一来播放页就编译期依赖了插件的头文件，插件一改接口，所有引用方都要跟着重编，更糟的是循环依赖会慢慢长出来——互动插件要用登录，登录模块又想在登录成功页展示一个互动活动入口。</p>
 <p>我们的做法是把"能力"抽成协议，放在一个极薄的接口 Pod（只有头文件，没有实现）里。调用方只依赖接口 Pod，实现方在自己的 Pod 里注册"这个协议由哪个类实现"，运行时通过一个注册表去查。这个思路和 BeeHive 之类开源方案一致，区别在于注册时机怎么做。</p>
 <p>注册最省事的是在 <code>+load</code> 里写，但 <code>+load</code> 在 main 之前执行、串行、不可控，模块一多就成了启动耗时的大头，而且很难统计是谁拖慢的。我们换成了把注册信息写进 Mach-O 的自定义 section：编译期把"协议名 → 类名"的字符串放进 <code>__DATA</code> 段，启动后在合适的时机一次性读出来，这一步只是读内存，不执行任何业务代码。</p>
-<pre class="code"><span class="code-lang">objc</span><code class="language-objc"><span class="tk-c">// ECServiceRegister.h</span>
-#define EC_SECTION_NAME "__ec_services"
+<pre class="code"><span class="code-lang">objc</span><code class="language-objc"><span class="tk-c">// PLServiceRegister.h</span>
+#define PL_SECTION_NAME "__pl_services"
 
-#define EC_REGISTER_SERVICE(protocolName, className) \
-    __attribute__((used, section(<span class="tk-s">"__DATA,"</span> <span class="tk-t">EC_SECTION_NAME</span>))) \
-    <span class="tk-k">static</span> <span class="tk-k">const</span> char *__ec_service_##className = \
+#define PL_REGISTER_SERVICE(protocolName, className) \
+    __attribute__((used, section(<span class="tk-s">"__DATA,"</span> <span class="tk-t">PL_SECTION_NAME</span>))) \
+    <span class="tk-k">static</span> <span class="tk-k">const</span> char *__pl_service_##className = \
         #protocolName "|" #className;
 
 <span class="tk-c">// 在实现方的 .m 里一行完成注册</span>
-<span class="tk-t">EC_REGISTER_SERVICE</span>(<span class="tk-t">ECCartService</span>, <span class="tk-t">ECCartServiceImpl</span>)
+<span class="tk-t">PL_REGISTER_SERVICE</span>(<span class="tk-t">PLInteractService</span>, <span class="tk-t">PLInteractServiceImpl</span>)
 </code></pre>
 <p>读取的时候用 <code>getsectiondata</code> 遍历已加载的镜像。这里要注意：如果业务 Pod 打成动态库，注册信息会分散在不同的 image 里，所以不能只读主可执行文件。</p>
 <pre class="code"><span class="code-lang">objc</span><code class="language-objc"><span class="tk-k">#include</span> &lt;mach-o/dyld.h&gt;
 <span class="tk-k">#include</span> &lt;mach-o/getsect.h&gt;
 
-<span class="tk-k">static</span> <span class="tk-k">void</span> <span class="tk-t">ECReadServices</span>(<span class="tk-k">const</span> <span class="tk-k">struct</span> mach_header *mh, intptr_t slide) {
+<span class="tk-k">static</span> <span class="tk-k">void</span> <span class="tk-t">PLReadServices</span>(<span class="tk-k">const</span> <span class="tk-k">struct</span> mach_header *mh, intptr_t slide) {
     unsigned long size = <span class="tk-n">0</span>;
     <span class="tk-k">const</span> char **entries = (<span class="tk-k">const</span> char **)getsectiondata(
-        (<span class="tk-k">const</span> <span class="tk-k">struct</span> mach_header_64 *)mh, <span class="tk-s">"__DATA"</span>, <span class="tk-t">EC_SECTION_NAME</span>, &amp;size);
+        (<span class="tk-k">const</span> <span class="tk-k">struct</span> mach_header_64 *)mh, <span class="tk-s">"__DATA"</span>, <span class="tk-t">PL_SECTION_NAME</span>, &amp;size);
     <span class="tk-k">if</span> (entries == <span class="tk-k">NULL</span>) <span class="tk-k">return</span>;
 
     unsigned long count = size / sizeof(<span class="tk-k">const</span> char *);
@@ -65,17 +65,17 @@
         <span class="tk-t">NSString</span> *pair = [<span class="tk-t">NSString</span> stringWithUTF8String:entries[i]];
         <span class="tk-t">NSArray</span>&lt;<span class="tk-t">NSString</span> *&gt; *parts = [pair componentsSeparatedByString:@<span class="tk-s">"|"</span>];
         <span class="tk-k">if</span> (parts.count != <span class="tk-n">2</span>) continue;
-        [[<span class="tk-t">ECServiceCenter</span> shared] bindProtocolName:parts[<span class="tk-n">0</span>]
+        [[<span class="tk-t">PLServiceCenter</span> shared] bindProtocolName:parts[<span class="tk-n">0</span>]
                                          className:parts[<span class="tk-n">1</span>]];
     }
 }
 
-<span class="tk-k">void</span> <span class="tk-t">ECServiceCenterBootstrap</span>(<span class="tk-k">void</span>) {
+<span class="tk-k">void</span> <span class="tk-t">PLServiceCenterBootstrap</span>(<span class="tk-k">void</span>) {
     <span class="tk-c">// 对已加载和之后加载的 image 都会回调</span>
-    _dyld_register_func_for_add_image(<span class="tk-t">ECReadServices</span>);
+    _dyld_register_func_for_add_image(<span class="tk-t">PLReadServices</span>);
 }
 </code></pre>
-<p>注册表里只存字符串，真正 <code>NSClassFromString</code> 和创建实例要等到第一次 <code>[ECServiceCenter serviceFor:@protocol(ECCartService)]</code> 时才做，用一个加锁的字典缓存单例。这样"注册"和"初始化"彻底分开了。</p>
+<p>注册表里只存字符串，真正 <code>NSClassFromString</code> 和创建实例要等到第一次 <code>[PLServiceCenter serviceFor:@protocol(PLInteractService)]</code> 时才做，用一个加锁的字典缓存单例。这样"注册"和"初始化"彻底分开了。播放页那边只认识挂载点协议：播放器状态变化（开始、暂停、进度到达某个时间点、播放结束）通过一个事件总线广播，插件按需订阅，自己决定要不要在某个时间点弹出互动浮层，播放页不需要知道有哪些插件存在。</p>
 <p>几个坑：</p>
 <ul>
 <li>section 名最长 16 个字符，超了编译器会直接报错，起名时别太长。</li>
@@ -86,9 +86,9 @@
 </ul>
 
 <h2>二、页面跳转：URL 路由只做"找页面"这一件事</h2>
-<p>页面级别的跳转我们用 URL 路由，原因很现实：运营配置、Push、H5 都只能给一个字符串。形式是 <code>scheme://ec/goods/detail?id=xxx</code>，路由表同样通过上面的 section 机制注册，key 是 path，value 是一个实现了 <code>ECRoutable</code> 协议的类名。</p>
-<p>这里有个 Swift 特有的坑：注册宏只能写在 .m 里，而页面大多是 Swift 写的。Swift 类在运行时的名字带模块前缀（比如 <code>ECGoods.GoodsDetailViewController</code>），直接写类名 <code>NSClassFromString</code> 会返回 nil。我们统一给可路由的 Swift 页面加 <code>@objc(ECGoodsDetailViewController)</code> 指定一个不带模块名的 ObjC 名字，注册时写这个名字，查表后再用 <code>as? ECRoutable.Type</code> 转成协议类型。</p>
-<p>我给自己定的规则是：路由只负责"根据 URL 构造出一个 ViewController"，不负责"怎么展示"。push 还是 present、要不要先登录、要不要加转场动画，由调用方或一个统一的拦截器决定。早期我们把登录检查写在每个页面的路由处理里，结果同一个逻辑出现了十几份，改一次登录态判断要全局搜索。</p>
+<p>页面级别的跳转我们用 URL 路由，原因很现实：运营配置、Push、H5 都只能给一个字符串。形式是 <code>scheme://pl/interact/detail?id=xxx</code>，路由表同样通过上面的 section 机制注册，key 是 path，value 是一个实现了 <code>PLRoutable</code> 协议的类名。</p>
+<p>这里有个 Swift 特有的坑：注册宏只能写在 .m 里，而页面大多是 Swift 写的。Swift 类在运行时的名字带模块前缀（比如 <code>PLInteract.InteractDetailViewController</code>），直接写类名 <code>NSClassFromString</code> 会返回 nil。我们统一给可路由的 Swift 页面加 <code>@objc(PLInteractDetailViewController)</code> 指定一个不带模块名的 ObjC 名字，注册时写这个名字，查表后再用 <code>as? PLRoutable.Type</code> 转成协议类型。</p>
+<p>我给自己定的规则是：路由只负责"根据 URL 构造出一个 ViewController"，不负责"怎么展示"。push 还是 present、要不要先登录、要不要先暂停当前播放、要不要加转场动画，由调用方或一个统一的拦截器决定。早期我们把登录检查写在每个页面的路由处理里，结果同一个逻辑出现了十几份，改一次登录态判断要全局搜索。</p>
 <pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">extension</span> <span class="tk-t">URL</span> {
     <span class="tk-k">var</span> queryParameters: [<span class="tk-t">String</span>: <span class="tk-t">String</span>] {
         <span class="tk-k">let</span> items = <span class="tk-t">URLComponents</span>(url: <span class="tk-k">self</span>, resolvingAgainstBaseURL: <span class="tk-k">false</span>)?.queryItems ?? []
@@ -96,23 +96,23 @@
     }
 }
 
-<span class="tk-k">protocol</span> <span class="tk-t">ECRoutable</span>: <span class="tk-t">AnyObject</span> {
+<span class="tk-k">protocol</span> <span class="tk-t">PLRoutable</span>: <span class="tk-t">AnyObject</span> {
     <span class="tk-k">static</span> <span class="tk-k">func</span> viewController(with params: [<span class="tk-t">String</span>: <span class="tk-t">String</span>]) -&gt; <span class="tk-t">UIViewController</span>?
 }
 
-<span class="tk-k">protocol</span> <span class="tk-t">ECRouteInterceptor</span> {
+<span class="tk-k">protocol</span> <span class="tk-t">PLRouteInterceptor</span> {
     <span class="tk-c">/// 返回 false 表示拦截，由拦截器自己处理后续（比如先弹登录）</span>
     <span class="tk-k">func</span> shouldContinue(_ url: <span class="tk-t">URL</span>, completion: <span class="tk-k">@escaping</span> (<span class="tk-t">Bool</span>) -&gt; <span class="tk-t">Void</span>)
 }
 
-<span class="tk-k">final</span> <span class="tk-k">class</span> <span class="tk-t">ECRouter</span> {
-    <span class="tk-k">static</span> <span class="tk-k">let</span> shared = <span class="tk-t">ECRouter</span>()
-    <span class="tk-k">private</span> <span class="tk-k">var</span> interceptors: [<span class="tk-t">ECRouteInterceptor</span>] = []
+<span class="tk-k">final</span> <span class="tk-k">class</span> <span class="tk-t">PLRouter</span> {
+    <span class="tk-k">static</span> <span class="tk-k">let</span> shared = <span class="tk-t">PLRouter</span>()
+    <span class="tk-k">private</span> <span class="tk-k">var</span> interceptors: [<span class="tk-t">PLRouteInterceptor</span>] = []
 
     <span class="tk-k">func</span> <span class="tk-k">open</span>(_ url: <span class="tk-t">URL</span>, from source: <span class="tk-t">UIViewController</span>) {
         runInterceptors(url, index: <span class="tk-n">0</span>) { pass <span class="tk-k">in</span>
             <span class="tk-k">guard</span> pass,
-                  <span class="tk-k">let</span> cls = <span class="tk-t">ECRouteTable</span>.shared.routableClass(<span class="tk-k">for</span>: url.path),
+                  <span class="tk-k">let</span> cls = <span class="tk-t">PLRouteTable</span>.shared.routableClass(<span class="tk-k">for</span>: url.path),
                   <span class="tk-k">let</span> vc = cls.viewController(with: url.queryParameters) <span class="tk-k">else</span> {
                 <span class="tk-k">return</span>
             }
@@ -130,19 +130,19 @@
     }
 }
 </code></pre>
-<p>路由的参数一律是字符串，复杂对象（比如已经拿到的商品模型，想避免二次请求）不走 URL，而是通过协议服务传。混用这两套很容易，但边界要清楚：URL 是给"外部能触达的入口"用的，协议是给"模块内部协作"用的。</p>
+<p>路由的参数一律是字符串，复杂对象（比如播放页已经拿到的视频信息模型，想避免二次请求）不走 URL，而是通过协议服务传。混用这两套很容易，但边界要清楚：URL 是给"外部能触达的入口"用的，协议是给"模块内部协作"用的。</p>
 
 <h2>三、按需初始化：别在启动时做插件自己的事</h2>
-<p>插件放进主 App 后最容易被挑战的就是启动耗时。我们约定电商插件在启动阶段只做两件事：读 section 注册表、注册一个首帧后的回调。SDK 初始化、缓存预热、埋点配置拉取，全都放到首页首帧渲染之后，并且是在用户第一次进入电商相关页面之前，按优先级分批在空闲时间执行。</p>
-<p>实现上就是一个简单的任务队列：在主线程 RunLoop 的 <code>kCFRunLoopBeforeWaiting</code> 时机，每次只取一个任务执行；如果用户直接点进了电商页面，就在路由拦截器里把剩下的任务同步跑完。这样"按需"既不会让启动变慢，也不会出现页面打开时依赖还没准备好的情况。</p>
+<p>插件放进主 App 后最容易被挑战的就是启动耗时，对视频 App 来说还有一个同样敏感的指标：播放页的打开和起播速度。我们约定插件在启动阶段只做两件事：读 section 注册表、注册一个首帧后的回调。SDK 初始化、缓存预热、配置拉取，全都放到首页首帧渲染之后，并且是在用户第一次进入播放页之前，按优先级分批在空闲时间执行。进入播放页时，插件也必须等视频首帧出来之后再请求自己的数据、创建浮层视图，不能和起播抢网络和主线程。</p>
+<p>实现上就是一个简单的任务队列：在主线程 RunLoop 的 <code>kCFRunLoopBeforeWaiting</code> 时机，每次只取一个任务执行；如果用户直接点进了插件自己的页面，就在路由拦截器里把剩下的任务同步跑完。这样"按需"既不会让启动变慢，也不会出现页面打开时依赖还没准备好的情况。</p>
 <p>资源方面，图片和配置文件都放在插件自己的 bundle 里，通过 <code>resource_bundles</code> 打包，避免和主工程的资源同名覆盖。这个坑我们真的踩过：两个模块都有一张 <code>icon_close</code>，用 <code>resources</code> 方式时后拷贝的会覆盖先拷贝的，线上出现了错图。</p>
 
 <h2>四、二进制化：让业务方不再编译我们的源码</h2>
 <p>主工程全量编译一次要很久，其中有相当一部分是在重复编译根本没改过的 Pod。我们的做法是 CI 在每次打 tag 时把每个 Pod 编成静态 framework，上传到内部的二进制 spec 仓库；开发者本地用环境变量切换某个 Pod 是用源码还是二进制。</p>
 <pre class="code"><span class="code-lang">ruby</span><code class="language-ruby"><span class="tk-c"># Podfile 片段</span>
 <span class="tk-c"># 注意：Ruby 的 def 看不到外层局部变量，所以在方法里读环境变量</span>
-<span class="tk-k">def</span> ec_pod(name, version)
-  source_pods = (<span class="tk-t">ENV</span>[<span class="tk-s">'EC_SOURCE_PODS'</span>] || <span class="tk-s">''</span>).split(<span class="tk-s">','</span>)
+<span class="tk-k">def</span> pl_pod(name, version)
+  source_pods = (<span class="tk-t">ENV</span>[<span class="tk-s">'PL_SOURCE_PODS'</span>] || <span class="tk-s">''</span>).split(<span class="tk-s">','</span>)
   <span class="tk-k">if</span> source_pods.include?(name)
     pod name, :path =&gt; <span class="tk-s">"../#{name}"</span>
   <span class="tk-k">else</span>
@@ -150,11 +150,11 @@
   <span class="tk-k">end</span>
 <span class="tk-k">end</span>
 
-ec_pod <span class="tk-s">'ECCart'</span>,   <span class="tk-s">'1.8.2'</span>
-ec_pod <span class="tk-s">'ECGoods'</span>,  <span class="tk-s">'2.3.0'</span>
-ec_pod <span class="tk-s">'ECOrder'</span>,  <span class="tk-s">'1.5.1'</span>
+pl_pod <span class="tk-s">'PLInteract'</span>,  <span class="tk-s">'1.8.2'</span>
+pl_pod <span class="tk-s">'PLRecommend'</span>, <span class="tk-s">'2.3.0'</span>
+pl_pod <span class="tk-s">'PLEndPanel'</span>,  <span class="tk-s">'1.5.1'</span>
 </code></pre>
-<p>日常开发只把正在改的一两个 Pod 设成源码：<code>EC_SOURCE_PODS=ECCart pod install</code>。其余全部链接预编译产物，全量编译时间主要只剩主工程和这一两个 Pod 本身。</p>
+<p>日常开发只把正在改的一两个 Pod 设成源码：<code>PL_SOURCE_PODS=PLInteract pod install</code>。其余全部链接预编译产物，全量编译时间主要只剩主工程和这一两个 Pod 本身。</p>
 <p>二进制化踩的坑主要有这几个：</p>
 <ul>
 <li><strong>架构切片</strong>：Apple Silicon 的 Mac 上模拟器也是 arm64，和真机 arm64 无法塞进同一个胖二进制。我们改用 XCFramework（CocoaPods 1.9 起支持 <code>vendored_frameworks</code> 指向 .xcframework），真机和模拟器分开切片。</li>
@@ -164,10 +164,10 @@ ec_pod <span class="tk-s">'ECOrder'</span>,  <span class="tk-s">'1.5.1'</span>
 </ul>
 
 <h2>小结</h2>
-<p>回头看，真正让插件能"插"进去的不是哪个框架，而是几条边界：调用方只依赖协议不依赖实现；路由只负责找页面；插件不在启动关键路径上做自己的事；产物可以以二进制交付。这几条守住了，主工程对我们几乎是无感的，我们自己的迭代速度也不再受主工程编译和发版节奏拖累。</p>
+<p>回头看，真正让插件能"插"进去的不是哪个框架，而是几条边界：调用方只依赖协议不依赖实现；播放页只暴露挂载点和事件，不认识具体插件；路由只负责找页面；插件不在启动和起播的关键路径上做自己的事；产物可以以二进制交付。这几条守住了，主工程和播放器团队对我们几乎是无感的，我们自己的迭代速度也不再受主工程编译和发版节奏拖累。</p>
       </div>
     </article>
-    <nav class="pager" aria-label="上一篇 / 下一篇"><a class="pager-prev" href="/2021/03/26/flutter2-null-safety-migration/"><span>← 更早</span>Flutter 2 空安全迁移实录</a><a class="pager-next" href="/2021/11/19/new-ios-app-infrastructure-checklist/"><span>更新 →</span>从零启动一个新 App 的工程基建清单</a></nav>
+    <nav class="pager" aria-label="上一篇 / 下一篇"><a class="pager-prev" href="/2021/03/26/flutter2-null-safety-migration/"><span>← 更早</span>Flutter 2 空安全迁移实录</a><a class="pager-next" href="/2021/09/17/avplayer-hls-startup-optimization/"><span>更新 →</span>AVPlayer 起播优化：把 HLS 首帧耗时拆开来看</a></nav>
   </main>
   <footer class="site-foot">
     <p class="site-foot-name">Harris Han</p>

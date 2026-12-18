@@ -1,12 +1,12 @@
 {
   "base_url": "https://harrishan.github.io",
   "css_version": "20261218",
-  "description": "Harris Han 的技术博客：从 iOS 到智能合约与链上支付，记录实现细节、性能取舍和踩过的坑。",
+  "description": "Harris Han 的技术博客：从 iOS 相机、视频到 Web3 钱包、智能合约与链上支付，记录实现细节、性能取舍和踩过的坑。",
   "eyebrow": "工程笔记 · 2016 — 至今",
-  "intro": "我是 Harris。从 Objective-C 一路写到 SwiftUI，也做过 Flutter、IM 和移动端 CI/CD；这两年转到 Web3，写智能合约和链上支付的后端服务。这里记录每个阶段真正踩过的问题。",
+  "intro": "我是 Harris。从 Objective-C 一路写到 SwiftUI，做过相机滤镜、视频播放、Flutter 和 IM；2022 年起进入 Web3，先在交易所 App 里做钱包和 DeFi，现在写智能合约和链上支付的后端服务。这里记录每个阶段真正踩过的问题。",
   "stack": "Swift · Objective-C · Flutter · Solidity · Java · TypeScript",
   "footer_tagline": "iOS, smart contracts & on-chain payments.",
-  "about_lead": "iOS 工程师出身；2024 年起转向 Web3，写智能合约和链上支付服务。习惯把想清楚的东西写下来。",
+  "about_lead": "iOS 工程师出身，做过相机滤镜、视频播放和 IM；2022 年起做 Web3，从钱包、DeFi 一路做到智能合约与链上支付服务。习惯把想清楚的东西写下来。",
   "motto": "技术债迟早要还。宁可慢一点，也要保证质量。",
   "now": [
     {
@@ -41,24 +41,24 @@
       "role": "Senior iOS Engineer",
       "from": "2022-01",
       "to": "2024-06",
-      "focus": "DeFi、Apple Pay、Web3 钱包、SwiftUI",
+      "focus": "Web3 钱包、DeFi、Apple Pay、SwiftUI",
       "bullets": [
+        "Web3 钱包开发",
         "负责 DeFi 模块",
         "接入 Apple Pay",
-        "Web3 钱包开发",
         "从零搭建 SwiftUI 项目",
         "用 GitHub Actions 优化研发流程，负责 iOS 团队 CI/CD"
       ]
     },
     {
       "key": "iqiyi",
-      "company": "爱奇艺",
+      "company": "iQIYI",
       "role": "Senior iOS Engineer",
       "from": "2021-04",
-      "to": "2021-12",
-      "focus": "电商插件、新 App 从零搭建",
+      "to": "2022-01",
+      "focus": "视频播放场景、新 App 从零搭建",
       "bullets": [
-        "开发爱奇艺 App 内的电商插件",
+        "开发 iQIYI 主 App 播放场景下的业务插件",
         "从零开发 FOURTRY App",
         "开发与维护饭饭星球 App",
         "为全部 iOS 项目落地 CI/CD"
@@ -66,7 +66,7 @@
     },
     {
       "key": "kidswant",
-      "company": "孩子王",
+      "company": "Kidswant",
       "role": "Senior iOS Engineer",
       "from": "2018-01",
       "to": "2021-04",
@@ -86,9 +86,12 @@
       "role": "iOS Engineer",
       "from": "2016-05",
       "to": "2017-11",
-      "focus": "Objective-C 到 Swift 的过渡",
+      "focus": "相机、实时滤镜与短视频",
       "bullets": [
-        "iOS 应用开发，经历从 Objective-C 到 Swift 的迁移"
+        "基于 AVFoundation 的自定义相机与拍摄流程",
+        "实时滤镜与滤镜库工程化（GPUImage / LUT）",
+        "短视频录制、合成与导出",
+        "经历从 Objective-C 到 Swift 的迁移"
       ]
     }
   ],

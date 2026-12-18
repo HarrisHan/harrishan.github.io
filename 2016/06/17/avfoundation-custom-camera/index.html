@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>用 AVFoundation 写一个自定义相机：Session 配置、对焦曝光、方向与线程 — Harris Han</title>
+  <meta name="description" content="不用系统相机，用 AVCaptureSession 自己搭拍照页：session 线程模型、点击对焦曝光、方向处理和上线前补的坑。">
+  <meta name="author" content="Harris Han">
+  <link rel="canonical" href="https://harrishan.github.io/2016/06/17/avfoundation-custom-camera/">
+  <meta property="og:site_name" content="Harris Han">
+  <meta property="og:title" content="用 AVFoundation 写一个自定义相机：Session 配置、对焦曝光、方向与线程">
+  <meta property="og:description" content="不用系统相机，用 AVCaptureSession 自己搭拍照页：session 线程模型、点击对焦曝光、方向处理和上线前补的坑。">
+  <meta property="og:url" content="https://harrishan.github.io/2016/06/17/avfoundation-custom-camera/">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231d1d1b'/%3E%3Cpath d='M18 17v30M46 17v30M18 32h28' stroke='%23f2eee6' stroke-width='7'/%3E%3Ccircle cx='47' cy='17' r='6' fill='%23c84a32'/%3E%3C/svg%3E">
+  <link rel="alternate" type="application/atom+xml" title="Harris Han" href="/atom.xml">
+  <link rel="stylesheet" href="/css/style.css?v=20261218">
+  <meta property="og:type" content="article">
+  <meta property="article:published_time" content="2016-06-17">
+</head>
+<body class="post-page">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="masthead">
+    <a class="wordmark" href="/" aria-label="Harris Han 首页">Harris Han<span class="wordmark-mark">.</span></a>
+    <nav class="primary-nav" aria-label="主导航"><a href="/">首页</a><a class="is-current" aria-current="page" href="/archives/">文章</a><a href="/aboutme/">经历</a><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer">GitHub ↗</a></nav>
+  </header>
+  <main id="main" class="shell">
+    <article class="post">
+      <header class="post-head">
+        <p class="post-meta"><time datetime="2016-06-17">2016.06.17</time><span>·</span><a href="/archives/#ngs">NGS 时期</a><span>·</span>约 17 分钟</p>
+        <h1>用 AVFoundation 写一个自定义相机：Session 配置、对焦曝光、方向与线程</h1>
+        <p class="post-dek">不用系统相机，用 AVCaptureSession 自己搭拍照页：session 线程模型、点击对焦曝光、方向处理和上线前补的坑。</p>
+        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#AVFoundation">AVFoundation</a><a class="tag" href="/tags/#相机">相机</a><a class="tag" href="/tags/#Objective-C">Objective-C</a></p>
+      </header>
+      <div class="prose">
+<p>最近在一个相机 App 里把拍照页从 <code>UIImagePickerController</code> 换成了自己用 AVFoundation 搭的相机。原因很直接：系统相机的界面改不了，拿不到实时帧做滤镜预览，对焦曝光也只能用它那一套交互。自己写一个相机，入门代码网上一搜一大把，但真正上线前要把权限、线程、对焦、方向、前后摄像头、中断恢复这些细节都处理好，花的时间远比"跑起来"多。这篇按我实际踩坑的顺序整理一下。</p>
+
+<h2>先把几个对象的关系理清楚</h2>
+<p>AVFoundation 的采集模型是一个很典型的"输入 - 会话 - 输出"结构：</p>
+<ul>
+<li><strong>AVCaptureDevice</strong>：物理设备，前置摄像头、后置摄像头、麦克风各是一个 device。对焦、曝光、白平衡、闪光灯这些硬件参数都在它身上改。</li>
+<li><strong>AVCaptureDeviceInput</strong>：把 device 包装成 session 能接的输入。</li>
+<li><strong>AVCaptureSession</strong>：中枢，负责把输入的数据流分发给各个输出，<code>sessionPreset</code> 决定输出分辨率档位。</li>
+<li><strong>Output</strong>：拍照用 <code>AVCaptureStillImageOutput</code>，拿实时帧用 <code>AVCaptureVideoDataOutput</code>，录视频可以用 <code>AVCaptureMovieFileOutput</code>。</li>
+<li><strong>AVCaptureVideoPreviewLayer</strong>：一个 CALayer，直接把 session 的画面渲染到屏幕上，不经过我们的代码。</li>
+</ul>
+<p>输入和输出之间的每一条数据通道是一个 <code>AVCaptureConnection</code>，视频方向、镜像、防抖这些"流级别"的设置都挂在 connection 上，而不是 output 上，这一点刚开始很容易找错地方。</p>
+
+<h2>Session 一定要放在自己的串行队列里</h2>
+<p>第一版我把配置和 <code>startRunning</code> 都写在 <code>viewDidLoad</code> 里，进入相机页的时候能明显感觉到卡顿。<code>startRunning</code> 是一个阻塞调用，要等硬件真正启动才返回，在老机器上能有几百毫秒。苹果的 AVCam 示例里的做法是建一个专用的串行队列，所有对 session 和 device 的操作都丢进这个队列，主线程只负责 UI。</p>
+<p>串行队列还有一个好处是天然解决了时序问题：权限请求、配置、启动、切换摄像头、停止，这些操作按顺序排队执行，不会出现"还没配置完就 start"或者"切摄像头切到一半被 stop"的情况。权限未决定时，可以先 <code>dispatch_suspend</code> 这个队列，等用户点完授权弹窗再 resume，后面排着的配置代码自然就接着跑了。</p>
+<pre class="code"><span class="code-lang">objc</span><code class="language-objc"><span class="tk-k">self</span>.session = [[<span class="tk-t">AVCaptureSession</span> alloc] init];
+<span class="tk-k">self</span>.sessionQueue = dispatch_queue_create(<span class="tk-s">"camera.session.queue"</span>, <span class="tk-t">DISPATCH_QUEUE_SERIAL</span>);
+
+<span class="tk-k">if</span> ([<span class="tk-t">AVCaptureDevice</span> authorizationStatusForMediaType:<span class="tk-t">AVMediaTypeVideo</span>] == <span class="tk-t">AVAuthorizationStatusNotDetermined</span>) {
+    dispatch_suspend(<span class="tk-k">self</span>.sessionQueue);
+    [<span class="tk-t">AVCaptureDevice</span> requestAccessForMediaType:<span class="tk-t">AVMediaTypeVideo</span> completionHandler:^(<span class="tk-t">BOOL</span> granted) {
+        <span class="tk-k">self</span>.authorized = granted;
+        dispatch_resume(<span class="tk-k">self</span>.sessionQueue);
+    }];
+}
+
+dispatch_async(<span class="tk-k">self</span>.sessionQueue, ^{
+    [<span class="tk-k">self</span>.session beginConfiguration];
+    <span class="tk-k">self</span>.session.sessionPreset = <span class="tk-t">AVCaptureSessionPresetPhoto</span>;
+
+    <span class="tk-t">AVCaptureDevice</span> *device = [<span class="tk-k">self</span> deviceWithPosition:<span class="tk-t">AVCaptureDevicePositionBack</span>];
+    <span class="tk-t">NSError</span> *error = <span class="tk-k">nil</span>;
+    <span class="tk-t">AVCaptureDeviceInput</span> *input = [<span class="tk-t">AVCaptureDeviceInput</span> deviceInputWithDevice:device error:&amp;error];
+    <span class="tk-k">if</span> (input &amp;&amp; [<span class="tk-k">self</span>.session canAddInput:input]) {
+        [<span class="tk-k">self</span>.session addInput:input];
+        <span class="tk-k">self</span>.videoInput = input;
+    }
+
+    <span class="tk-t">AVCaptureStillImageOutput</span> *still = [[<span class="tk-t">AVCaptureStillImageOutput</span> alloc] init];
+    still.outputSettings = @{<span class="tk-t">AVVideoCodecKey</span>: <span class="tk-t">AVVideoCodecJPEG</span>};
+    still.highResolutionStillImageOutputEnabled = <span class="tk-k">YES</span>; <span class="tk-c">// iOS 8+，拿传感器全分辨率</span>
+    <span class="tk-k">if</span> ([<span class="tk-k">self</span>.session canAddOutput:still]) {
+        [<span class="tk-k">self</span>.session addOutput:still];
+        <span class="tk-k">self</span>.stillOutput = still;
+    }
+    [<span class="tk-k">self</span>.session commitConfiguration];
+    [<span class="tk-k">self</span>.session startRunning];
+});</code></pre>
+<p>几个细节：<code>beginConfiguration</code> / <code>commitConfiguration</code> 要成对出现，中间的改动会被合并成一次提交，切换前后摄像头时尤其重要，否则会先断流再起流，预览闪一下黑。<code>canAddInput</code> / <code>canAddOutput</code> 每次都要判断，某些 preset 和某些输出组合在部分机型上就是不支持。另外，WWDC 上刚发布的 iOS 10 在隐私权限上收得更紧，访问相机、麦克风、相册都要在 Info.plist 里写对应的用途说明（相机是 <code>NSCameraUsageDescription</code>），现在就可以顺手加上，免得适配新系统时手忙脚乱。</p>
+
+<h2>点击对焦和曝光：坐标系是最大的坑</h2>
+<p>点击屏幕对焦，要把手指在预览图层上的坐标转换成 device 认识的"兴趣点"坐标。device 的坐标系是 (0,0) 到 (1,1)，而且是以传感器的自然方向为准，也就是横屏、Home 键在右边时的左上角为原点。自己手算要考虑竖屏旋转、预览的 <code>videoGravity</code> 是 AspectFill 还是 AspectFit（画面被裁掉一部分）、前置摄像头还有镜像，非常容易算错。</p>
+<p>好在 <code>AVCaptureVideoPreviewLayer</code> 提供了 <code>captureDevicePointOfInterestForPoint:</code>，这几个因素它全帮你处理了。我一开始自己写了个换算函数，在 AspectFill 下点击边缘对焦总是偏，换成系统方法之后就对了。</p>
+<pre class="code"><span class="code-lang">objc</span><code class="language-objc">- (<span class="tk-k">void</span>)handleTap:(<span class="tk-t">UITapGestureRecognizer</span> *)tap {
+    <span class="tk-t">CGPoint</span> layerPoint = [tap locationInView:<span class="tk-k">self</span>.previewView];
+    <span class="tk-t">CGPoint</span> devicePoint = [<span class="tk-k">self</span>.previewLayer captureDevicePointOfInterestForPoint:layerPoint];
+
+    dispatch_async(<span class="tk-k">self</span>.sessionQueue, ^{
+        <span class="tk-t">AVCaptureDevice</span> *device = <span class="tk-k">self</span>.videoInput.device;
+        <span class="tk-t">NSError</span> *error = <span class="tk-k">nil</span>;
+        <span class="tk-k">if</span> (![device lockForConfiguration:&amp;error]) {
+            <span class="tk-k">return</span>;
+        }
+        <span class="tk-k">if</span> (device.isFocusPointOfInterestSupported &amp;&amp;
+            [device isFocusModeSupported:<span class="tk-t">AVCaptureFocusModeAutoFocus</span>]) {
+            device.focusPointOfInterest = devicePoint;      <span class="tk-c">// 先设点</span>
+            device.focusMode = <span class="tk-t">AVCaptureFocusModeAutoFocus</span>; <span class="tk-c">// 再设模式，才会触发</span>
+        }
+        <span class="tk-k">if</span> (device.isExposurePointOfInterestSupported &amp;&amp;
+            [device isExposureModeSupported:<span class="tk-t">AVCaptureExposureModeContinuousAutoExposure</span>]) {
+            device.exposurePointOfInterest = devicePoint;
+            device.exposureMode = <span class="tk-t">AVCaptureExposureModeContinuousAutoExposure</span>;
+        }
+        device.subjectAreaChangeMonitoringEnabled = <span class="tk-k">YES</span>;
+        [device unlockForConfiguration];
+    });
+}</code></pre>
+<p>这里有三个要注意的地方。第一，设置兴趣点之后必须再设置一次 mode，新的点才会生效，只改 point 不改 mode 什么都不会发生。第二，所有硬件参数都要在 <code>lockForConfiguration:</code> 和 <code>unlockForConfiguration</code> 之间改，而且锁住期间别做耗时操作，锁太久会影响系统自己的自动调节。第三，前置摄像头大多不支持对焦兴趣点，所以 <code>isFocusPointOfInterestSupported</code> 一定要判断，不然直接抛异常。</p>
+<p>点击对焦之后，用户移动手机换了个场景，焦点还停在原来那个位置就会糊。开启 <code>subjectAreaChangeMonitoringEnabled</code> 后，画面主体变化时会发 <code>AVCaptureDeviceSubjectAreaDidChangeNotification</code>，收到通知时把对焦曝光点重置回中心 (0.5, 0.5) 并切回连续自动模式即可。曝光补偿（拖动小太阳调亮度）用 iOS 8 加入的 <code>setExposureTargetBias:completionHandler:</code>，取值范围要用 <code>minExposureTargetBias</code> / <code>maxExposureTargetBias</code> 夹一下。</p>
+
+<h2>方向：界面锁竖屏，照片却要跟着手机转</h2>
+<p>相机页一般锁定竖屏，否则界面旋转的动画非常难看。但用户横着拿手机拍照时，照片应该是横的。设备方向通知 <code>UIDeviceOrientationDidChangeNotification</code> 又有一个问题：用户打开了控制中心的"竖排方向锁定"时，它根本不会发，而很多人是常年开着这个锁的。所以我们改用 CoreMotion 的加速度计，根据重力方向自己判断手机朝向：</p>
+<pre class="code"><span class="code-lang">objc</span><code class="language-objc"><span class="tk-c">// 在 CMMotionManager 的 accelerometer 回调里调用</span>
+- (<span class="tk-t">AVCaptureVideoOrientation</span>)orientationForAcceleration:(<span class="tk-t">CMAcceleration</span>)a {
+    <span class="tk-k">if</span> (fabs(a.y) &gt;= fabs(a.x)) {
+        <span class="tk-k">return</span> a.y &lt; <span class="tk-n">0</span> ? <span class="tk-t">AVCaptureVideoOrientationPortrait</span>
+                       : <span class="tk-t">AVCaptureVideoOrientationPortraitUpsideDown</span>;
+    }
+    <span class="tk-c">// x &lt; 0：左侧朝下，Home 键在右</span>
+    <span class="tk-k">return</span> a.x &lt; <span class="tk-n">0</span> ? <span class="tk-t">AVCaptureVideoOrientationLandscapeRight</span>
+                   : <span class="tk-t">AVCaptureVideoOrientationLandscapeLeft</span>;
+}
+
+- (<span class="tk-k">void</span>)capturePhoto {
+    <span class="tk-t">AVCaptureVideoOrientation</span> orientation = <span class="tk-k">self</span>.currentOrientation; <span class="tk-c">// 主线程读取</span>
+    dispatch_async(<span class="tk-k">self</span>.sessionQueue, ^{
+        <span class="tk-t">AVCaptureConnection</span> *conn = [<span class="tk-k">self</span>.stillOutput connectionWithMediaType:<span class="tk-t">AVMediaTypeVideo</span>];
+        conn.videoOrientation = orientation;
+        [<span class="tk-k">self</span>.stillOutput captureStillImageAsynchronouslyFromConnection:conn
+                                                      completionHandler:^(<span class="tk-t">CMSampleBufferRef</span> buffer, <span class="tk-t">NSError</span> *error) {
+            <span class="tk-k">if</span> (!buffer) { <span class="tk-k">return</span>; }
+            <span class="tk-t">NSData</span> *jpeg = [<span class="tk-t">AVCaptureStillImageOutput</span> jpegStillImageNSDataRepresentation:buffer];
+            [<span class="tk-k">self</span> handleJPEGData:jpeg]; <span class="tk-c">// 注意：这里不在主线程</span>
+        }];
+    });
+}</code></pre>
+<p>判断朝向时最好加一个死区，比如 x、y 的绝对值都小于 0.5（手机平放在桌上）就沿用上一次的方向，否则平放拍东西时方向会乱跳。设置了 connection 的 <code>videoOrientation</code> 之后，输出的 JPEG 会在 EXIF 里带上正确的方向标记，相册里看就是对的。但如果后面要拿这张图去做滤镜处理，要记得很多图像处理库不认 EXIF 方向，要先把图片按 <code>imageOrientation</code> 画正，再交给滤镜。</p>
+
+<h2>切换前后摄像头：一次提交里换掉输入</h2>
+<p>切换摄像头看起来只是换个 device，实际有几个细节。第一，整个切换要在 session 队列里、用一对 <code>beginConfiguration</code> / <code>commitConfiguration</code> 包起来：先 <code>removeInput:</code> 旧输入，再判断 <code>canAddInput:</code> 加新输入，加不上就把旧输入加回去，保证 session 任何时候都至少有一路视频输入。第二，前置摄像头支持的 preset 和后置不一样，比如老机型的前置最高只到 720p，不支持 <code>AVCaptureSessionPreset1920x1080</code>，切过去之前要用 device 的 <code>supportsAVCaptureSessionPreset:</code> 检查，不支持就降一档。第三，换了输入之后，输出上的 connection 是新建的，之前设在旧 connection 上的方向、镜像都失效了，要重新设置一遍。</p>
+<p>用户体验上，切换时预览会有几百毫秒的停顿。我们的做法是切换时在预览上盖一层毛玻璃遮罩，配合一个水平翻转动画，等 session 重新跑起来再把遮罩淡出，看起来就是一个连贯的翻转，而不是黑一下再出画面。注意别想着对 <code>AVCaptureVideoPreviewLayer</code> 截图来做过渡，它的内容不走普通的图层渲染，<code>renderInContext:</code> 截出来是黑的。另外切换期间要把快门和切换按钮都置为不可用，连续快速点切换按钮是测试同学最喜欢的操作，不加保护很容易在 session 队列里堆积一串配置任务，最后停在一个跟按钮状态对不上的摄像头上。</p>
+
+<h2>上线前补的几个坑</h2>
+<ul>
+<li><strong>前置摄像头镜像</strong>：预览层默认是镜像的（像照镜子），保存下来的照片却和预览左右方向不一致，用户会觉得"拍出来和看到的不一样"。产品决定统一保存成预览看到的样子，我们在拿到图之后自己水平翻转一次。</li>
+<li><strong>大图内存</strong>：6s 的后置摄像头是 1200 万像素，一张图解码成位图要 48MB 左右，连拍几张再加上滤镜处理，低内存机型上直接被系统杀掉。拿到 JPEG 后先用 ImageIO 的 <code>CGImageSourceCreateThumbnailAtIndex</code> 生成预览用的小图，原图只在保存时处理一次。</li>
+<li><strong>中断与恢复</strong>：来电话、进后台、多任务分屏都会让 session 中断。监听 <code>AVCaptureSessionWasInterruptedNotification</code> 和 <code>AVCaptureSessionInterruptionEndedNotification</code> 更新 UI；监听 <code>AVCaptureSessionRuntimeErrorNotification</code>，错误码是 <code>AVErrorMediaServicesWereReset</code> 时要在 session 队列里重新 <code>startRunning</code>。</li>
+<li><strong>及时停止</strong>：离开相机页、进后台时在 session 队列里 <code>stopRunning</code>。摄像头一直开着不光费电，还会让手机持续发热，后面加实时滤镜时这个问题会被放大。</li>
+<li><strong>快门连点</strong>：拍照回调没回来之前再点一次，会在 session 队列里排上好几次拍照请求，连续保存出几张几乎一样的照片，偶尔回调里还会报错。拍照期间把快门按钮置为不可用，回调里再恢复。</li>
+</ul>
+
+<h2>小结</h2>
+<p>写自定义相机真正的工作量不在"拍出一张照片"，而在把并发和状态管好：所有 session 和 device 的操作收拢到一个串行队列，坐标换算交给预览层，方向靠加速度计自己判断，再把中断、内存、镜像这些边角情况一个个补上。这套骨架搭好之后，往上加实时滤镜、录短视频就只是在 session 上多挂一个 <code>AVCaptureVideoDataOutput</code> 的事，这部分下次再写。</p>
+      </div>
+    </article>
+    <nav class="pager" aria-label="上一篇 / 下一篇"><span></span><a class="pager-next" href="/2016/08/20/uitableview-self-sizing-height-cache/"><span>更新 →</span>UITableView 自适应高度：从手动计算到 Auto Layout 高度缓存</a></nav>
+  </main>
+  <footer class="site-foot">
+    <p class="site-foot-name">Harris Han</p>
+    <p class="site-foot-tag">iOS, smart contracts &amp; on-chain payments.</p>
+    <nav class="site-foot-links" aria-label="联系方式"><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer me">GitHub ↗</a><a href="https://x.com/harris913957163" target="_blank" rel="noreferrer me">X ↗</a><a href="https://www.linkedin.com/in/harris-han-235942111/" target="_blank" rel="noreferrer me">LinkedIn ↗</a><a href="mailto:harrishanhui@gmail.com">Email</a><a href="/atom.xml">RSS</a></nav>
+  </footer>
+</body>
+</html>

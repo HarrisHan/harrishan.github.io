@@ -1,0 +1,162 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>AVPlayer 起播优化：把 HLS 首帧耗时拆开来看 — Harris Han</title>
+  <meta name="description" content="在一个视频 App 里优化 AVPlayer 起播：拆解 HLS 首帧链路，调整缓冲与等待策略，提前创建 AVURLAsset，并把首帧和卡顿埋点做准。">
+  <meta name="author" content="Harris Han">
+  <link rel="canonical" href="https://harrishan.github.io/2021/09/17/avplayer-hls-startup-optimization/">
+  <meta property="og:site_name" content="Harris Han">
+  <meta property="og:title" content="AVPlayer 起播优化：把 HLS 首帧耗时拆开来看">
+  <meta property="og:description" content="在一个视频 App 里优化 AVPlayer 起播：拆解 HLS 首帧链路，调整缓冲与等待策略，提前创建 AVURLAsset，并把首帧和卡顿埋点做准。">
+  <meta property="og:url" content="https://harrishan.github.io/2021/09/17/avplayer-hls-startup-optimization/">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231d1d1b'/%3E%3Cpath d='M18 17v30M46 17v30M18 32h28' stroke='%23f2eee6' stroke-width='7'/%3E%3Ccircle cx='47' cy='17' r='6' fill='%23c84a32'/%3E%3C/svg%3E">
+  <link rel="alternate" type="application/atom+xml" title="Harris Han" href="/atom.xml">
+  <link rel="stylesheet" href="/css/style.css?v=20261218">
+  <meta property="og:type" content="article">
+  <meta property="article:published_time" content="2021-09-17">
+</head>
+<body class="post-page">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="masthead">
+    <a class="wordmark" href="/" aria-label="Harris Han 首页">Harris Han<span class="wordmark-mark">.</span></a>
+    <nav class="primary-nav" aria-label="主导航"><a href="/">首页</a><a class="is-current" aria-current="page" href="/archives/">文章</a><a href="/aboutme/">经历</a><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer">GitHub ↗</a></nav>
+  </header>
+  <main id="main" class="shell">
+    <article class="post">
+      <header class="post-head">
+        <p class="post-meta"><time datetime="2021-09-17">2021.09.17</time><span>·</span><a href="/archives/#iqiyi">iQIYI 时期</a><span>·</span>约 14 分钟</p>
+        <h1>AVPlayer 起播优化：把 HLS 首帧耗时拆开来看</h1>
+        <p class="post-dek">在一个视频 App 里优化 AVPlayer 起播：拆解 HLS 首帧链路，调整缓冲与等待策略，提前创建 AVURLAsset，并把首帧和卡顿埋点做准。</p>
+        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#AVFoundation">AVFoundation</a><a class="tag" href="/tags/#HLS">HLS</a><a class="tag" href="/tags/#性能优化">性能优化</a></p>
+      </header>
+      <div class="prose">
+<p>在一个视频 App 里，"点进去多久能看到画面"几乎是用户感知最强的指标。最近一段时间我在做播放页的起播优化，播放器用的是系统 AVPlayer，片源以 HLS 为主。一开始大家的直觉都是"调参数"，网上能搜到的也多是把某个属性设成某个值。但真正动手之后发现，不先把首帧耗时拆成几段、每段都量准，调参数基本是在碰运气。这篇记录一下拆解方法、几个真正有效的手段，以及埋点上踩过的坑。</p>
+
+<h2>一、首帧到底花在哪</h2>
+<p>从用户点击到画面出现，HLS 起播大致要经过这几步：</p>
+<ol>
+<li>业务层请求播放地址（鉴权、选清晰度），这一段完全在我们自己的代码里；</li>
+<li>AVPlayer 拉 master playlist，解析出各个码率的 variant；</li>
+<li>选一个 variant，再拉它的 media playlist；</li>
+<li>拉第一个（通常是头几个）分片，TS 或 fMP4；</li>
+<li>解码、上屏，<code>AVPlayerLayer</code> 变为可显示。</li>
+</ol>
+<p>第 2 到 4 步每一步都是一次串行的 HTTP 请求，如果播放地址的域名还没建立过连接，前面还要叠加 DNS、TCP 和 TLS。所以 HLS 天然比单文件 MP4 多两个往返。我们最后在线上把首帧拆成"业务取地址""播放器准备（到 readyToPlay）""首帧上屏"三段，结果很明确：业务取地址和播放器准备这两段的波动远大于解码上屏，优化重点应该放在"提前做"和"少等"上，而不是解码。</p>
+
+<h2>二、少等：automaticallyWaitsToMinimizeStalling</h2>
+<p>iOS 10 开始，AVPlayer 有了 <code>automaticallyWaitsToMinimizeStalling</code>，对 iOS 10 及以上链接的 App 默认是 <code>true</code>。它的含义是：调用 <code>play()</code> 之后，播放器会自己评估网络和缓冲情况，认为"大概率能连续播下去"时才真正开始走。这对长视频很合理，代价是起播会多等一段缓冲。</p>
+<p>设成 <code>false</code> 之后，只要有可播的数据就会尽快开始，起播明显变快，但网络差时更容易起播后马上卡住。我们的做法是按场景区分：短视频、预览类场景设为 <code>false</code>，追求秒开；长视频正片保留默认，宁可多等一点也不要开头就卡。另外配合 <code>timeControlStatus</code> 和 <code>reasonForWaitingToPlay</code> 观察播放器到底在等什么，这两个也是 iOS 10 加入的，比以前只看 <code>rate</code> 准确得多。</p>
+<pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">func</span> makePlayer(<span class="tk-k">for</span> item: <span class="tk-t">AVPlayerItem</span>, preferFastStart: <span class="tk-t">Bool</span>) -&gt; <span class="tk-t">AVPlayer</span> {
+    <span class="tk-k">let</span> player = <span class="tk-t">AVPlayer</span>(playerItem: item)
+    player.automaticallyWaitsToMinimizeStalling = !preferFastStart
+
+    <span class="tk-c">// 起播阶段限制峰值码率，让播放器先用低码率出画面</span>
+    item.preferredPeakBitRate = preferFastStart ? 800_000 : <span class="tk-n">0</span>
+    <span class="tk-c">// 0 表示交给系统决定；这里只是限制向前缓冲的上限</span>
+    item.preferredForwardBufferDuration = preferFastStart ? <span class="tk-n">5</span> : <span class="tk-n">0</span>
+    <span class="tk-k">return</span> player
+}
+</code></pre>
+<p>关于 <code>preferredForwardBufferDuration</code> 要说清楚：它控制的是播放过程中向前缓冲多少秒，主要影响流量和内存，不是"起播前最少缓冲多少"。我最初以为把它调小就能更快起播，实测效果并不稳定。真正对起播有帮助的是上面的等待策略，以及 HLS 本身的初始码率选择：按 Apple 的 HLS 编写规范，客户端起播时会选 master playlist 里列出的第一个 variant，所以让服务端把一个中低码率放在第一位，比客户端做任何事都有效。<code>preferredPeakBitRate</code> 可以在起播阶段作为兜底，首帧出来后再放开为 0。</p>
+
+<h2>三、提前做：预创建 AVURLAsset</h2>
+<p>既然 master playlist 和 media playlist 的请求是串行的，那就把它们挪到用户点击之前。列表页里，卡片停留在屏幕中央一段时间后，我们就把播放地址拿下来，创建 <code>AVURLAsset</code> 并调用 <code>loadValuesAsynchronously(forKeys:)</code> 加载 <code>playable</code> 等属性。对 HLS 来说，加载这些属性会触发 playlist 的请求和解析。用户真正点进来时，直接拿这个已经加载好的 asset 创建 <code>AVPlayerItem</code>，播放器准备阶段就短了一截。</p>
+<pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">final</span> <span class="tk-k">class</span> <span class="tk-t">AssetPreloader</span> {
+    <span class="tk-k">private</span> <span class="tk-k">var</span> assets: [<span class="tk-t">URL</span>: <span class="tk-t">AVURLAsset</span>] = [:]
+    <span class="tk-k">private</span> <span class="tk-k">let</span> lock = <span class="tk-t">NSLock</span>()
+    <span class="tk-k">private</span> <span class="tk-k">let</span> keys = [<span class="tk-s">"playable"</span>, <span class="tk-s">"duration"</span>]
+
+    <span class="tk-k">func</span> preload(_ url: <span class="tk-t">URL</span>) {
+        lock.lock(); <span class="tk-k">defer</span> { lock.unlock() }
+        <span class="tk-k">guard</span> assets[url] == <span class="tk-k">nil</span> <span class="tk-k">else</span> { <span class="tk-k">return</span> }
+        <span class="tk-k">let</span> asset = <span class="tk-t">AVURLAsset</span>(url: url)
+        assets[url] = asset
+        asset.loadValuesAsynchronously(forKeys: keys) { [<span class="tk-k">weak</span> <span class="tk-k">self</span>] <span class="tk-k">in</span>
+            <span class="tk-k">var</span> error: <span class="tk-t">NSError</span>?
+            <span class="tk-k">if</span> asset.statusOfValue(forKey: <span class="tk-s">"playable"</span>, error: &amp;error) != .loaded {
+                <span class="tk-k">self</span>?.remove(url)   <span class="tk-c">// 失败就丢掉，正式播放时重新走一遍</span>
+            }
+        }
+    }
+
+    <span class="tk-k">func</span> takeItem(<span class="tk-k">for</span> url: <span class="tk-t">URL</span>) -&gt; <span class="tk-t">AVPlayerItem</span> {
+        lock.lock(); <span class="tk-k">defer</span> { lock.unlock() }
+        <span class="tk-k">let</span> asset = assets.removeValue(forKey: url) ?? <span class="tk-t">AVURLAsset</span>(url: url)
+        <span class="tk-k">return</span> <span class="tk-t">AVPlayerItem</span>(asset: asset, automaticallyLoadedAssetKeys: keys)
+    }
+
+    <span class="tk-k">func</span> cancelAll() {
+        lock.lock(); <span class="tk-k">defer</span> { lock.unlock() }
+        assets.values.forEach { $<span class="tk-n">0</span>.cancelLoading() }
+        assets.removeAll()
+    }
+
+    <span class="tk-k">private</span> <span class="tk-k">func</span> remove(_ url: <span class="tk-t">URL</span>) {
+        lock.lock(); <span class="tk-k">defer</span> { lock.unlock() }
+        assets[url] = <span class="tk-k">nil</span>
+    }
+}
+</code></pre>
+<p>这里有几个约束：同时预加载的数量要限制，我们只对屏幕中央停留超过一个阈值的卡片做，最多保留两三个；列表快速滑动时要 <code>cancelLoading()</code>，否则后台会积压一堆没用的 playlist 请求；playlist 里的分片地址如果带有时效签名，预加载太早反而会在播放时过期，预加载的有效期要比签名有效期短。</p>
+
+<h2>四、埋点：首帧和卡顿要量对</h2>
+<p>优化做到一半我们才发现，原来的首帧埋点本身就不准：它取的是 <code>AVPlayerItem.status</code> 变成 <code>readyToPlay</code> 的时间。<code>readyToPlay</code> 只代表"可以播了"，离画面真正上屏还有一段。后来改成观察 <code>AVPlayerLayer.isReadyForDisplay</code>，它变为 <code>true</code> 说明第一帧已经可以显示，更接近用户的感受。卡顿则用 <code>timeControlStatus</code> 从 <code>playing</code> 进入 <code>waitingToPlayAtSpecifiedRate</code> 来计次，同时记录 <code>reasonForWaitingToPlay</code>，区分是缓冲不足还是别的原因。</p>
+<pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">final</span> <span class="tk-k">class</span> <span class="tk-t">PlaybackMetrics</span> {
+    <span class="tk-k">private</span> <span class="tk-k">var</span> observations: [<span class="tk-t">NSKeyValueObservation</span>] = []
+    <span class="tk-k">private</span> <span class="tk-k">var</span> tapTime: <span class="tk-t">CFTimeInterval</span> = <span class="tk-n">0</span>
+    <span class="tk-k">private</span> <span class="tk-k">var</span> stallStart: <span class="tk-t">CFTimeInterval</span>?
+    <span class="tk-k">private</span> <span class="tk-k">var</span> firstFrameShown = <span class="tk-k">false</span>
+
+    <span class="tk-k">func</span> start(player: <span class="tk-t">AVPlayer</span>, layer: <span class="tk-t">AVPlayerLayer</span>, tapTime: <span class="tk-t">CFTimeInterval</span>) {
+        <span class="tk-k">self</span>.tapTime = tapTime
+        observations.append(layer.observe(\.isReadyForDisplay, options: [.new]) { [<span class="tk-k">weak</span> <span class="tk-k">self</span>] l, _ <span class="tk-k">in</span>
+            <span class="tk-k">guard</span> <span class="tk-k">let</span> <span class="tk-k">self</span> = <span class="tk-k">self</span>, l.isReadyForDisplay, !<span class="tk-k">self</span>.firstFrameShown <span class="tk-k">else</span> { <span class="tk-k">return</span> }
+            <span class="tk-k">self</span>.firstFrameShown = <span class="tk-k">true</span>
+            <span class="tk-k">self</span>.report(<span class="tk-s">"first_frame"</span>, ms: (<span class="tk-t">CACurrentMediaTime</span>() - <span class="tk-k">self</span>.tapTime) * <span class="tk-n">1000</span>)
+        })
+        observations.append(player.observe(\.timeControlStatus, options: [.new]) { [<span class="tk-k">weak</span> <span class="tk-k">self</span>] p, _ <span class="tk-k">in</span>
+            <span class="tk-c">// 首帧出来之前的等待算起播，不算卡顿</span>
+            <span class="tk-k">guard</span> <span class="tk-k">let</span> <span class="tk-k">self</span> = <span class="tk-k">self</span>, <span class="tk-k">self</span>.firstFrameShown <span class="tk-k">else</span> { <span class="tk-k">return</span> }
+            <span class="tk-k">let</span> now = <span class="tk-t">CACurrentMediaTime</span>()
+            <span class="tk-k">switch</span> p.timeControlStatus {
+            <span class="tk-k">case</span> .waitingToPlayAtSpecifiedRate:
+                <span class="tk-k">if</span> <span class="tk-k">self</span>.stallStart == <span class="tk-k">nil</span> { <span class="tk-k">self</span>.stallStart = now }
+            <span class="tk-k">case</span> .playing:
+                <span class="tk-k">if</span> <span class="tk-k">let</span> s = <span class="tk-k">self</span>.stallStart {
+                    <span class="tk-k">self</span>.report(<span class="tk-s">"stall"</span>, ms: (now - s) * <span class="tk-n">1000</span>,
+                                extra: p.reasonForWaitingToPlay?.rawValue)
+                    <span class="tk-k">self</span>.stallStart = <span class="tk-k">nil</span>
+                }
+            <span class="tk-k">default</span>: <span class="tk-k">break</span>
+            }
+        })
+    }
+
+    <span class="tk-k">private</span> <span class="tk-k">func</span> report(_ name: <span class="tk-t">String</span>, ms: <span class="tk-t">Double</span>, extra: <span class="tk-t">String</span>? = <span class="tk-k">nil</span>) {
+        <span class="tk-c">// 上报到埋点系统</span>
+    }
+}
+</code></pre>
+<p>这段代码有两个要注意的地方。第一，起播前的那次 <code>waitingToPlayAtSpecifiedRate</code> 不能算卡顿，所以用 <code>firstFrameShown</code> 挡住，首帧出来之后才开始计卡顿，否则起播慢会被重复统计成卡顿。第二，用户主动拖动进度条后的等待也要单独区分，我们在 seek 时打一个标记，seek 完成前的等待单独记为"拖动加载"。</p>
+<p>除了自己埋点，<code>AVPlayerItem.accessLog()</code> 也很有价值。每次收到 <code>AVPlayerItemNewAccessLogEntry</code> 通知时读最后一条事件，里面有 <code>startupTime</code>、<code>numberOfStalls</code>、<code>indicatedBitrate</code>、<code>observedBitrate</code> 等字段。我们把它和自己的首帧数据一起上报，可以看出起播慢是网络带宽问题，还是码率选得太高。</p>
+
+<h2>五、别忽略业务层和页面本身</h2>
+<p>拆完数据之后，有一段耗时很容易被忽略：从点击到播放器真正拿到地址之间，我们自己的代码做了什么。原来的流程是点击、push 播放页、<code>viewDidLoad</code> 里请求播放地址、拿到地址后创建播放器，几步完全串行，转场动画的几百毫秒被白白浪费了。改成点击的同时发起取地址请求，和转场动画并行；如果列表页已经预取过地址，就直接复用。播放器和 <code>AVPlayerLayer</code> 也提前在转场开始前创建好，页面出现时只需要把 layer 挂上去。</p>
+<p>另一个改善体验的做法是封面图占位：播放区域先显示列表页已经加载过的封面图，等 <code>isReadyForDisplay</code> 变为 <code>true</code> 再淡出封面。实际耗时并没有变，但用户看到的是"画面已经在那里，马上就动"，而不是一块黑屏加一个菊花，主观感受差别很大。需要注意封面图和视频首帧的画面比例要一致，否则切换时会跳一下。</p>
+<p>续播也要单独处理。从上次看到的位置继续播放时，播放器需要请求对应时间点的分片，而不是第一个分片，再加上 seek 本身的开销，续播的首帧通常比从头播慢。我们在埋点里把"从头播"和"续播"分成两个维度，否则续播比例一变化，整体首帧数据就跟着波动，很难判断优化有没有效果。同理，首次安装、冷启动后第一次播放和后续播放也分开统计，因为冷启动时网络连接都是新建的，耗时天然更长。</p>
+
+<h2>小结</h2>
+<p>回头看，起播优化真正起作用的就三件事：先把首帧拆成几段并量准，知道时间花在哪；能提前做的提前做，比如预取播放地址、预创建 asset；能少等的少等，按场景决定是否等缓冲，并让起播码率不要太高。调整 <code>preferredForwardBufferDuration</code> 这类参数只是锦上添花。最后提醒一点，每改一个策略都要按场景分开看数据，短视频秒开和长视频不卡，往往是需要在两者之间取舍的。</p>
+      </div>
+    </article>
+    <nav class="pager" aria-label="上一篇 / 下一篇"><a class="pager-prev" href="/2021/07/16/ios-business-plugin-decoupling/"><span>← 更早</span>在超大 App 里做业务插件：播放页周边模块的解耦方式</a><a class="pager-next" href="/2021/11/19/new-ios-app-infrastructure-checklist/"><span>更新 →</span>从零启动一个新 App 的工程基建清单</a></nav>
+  </main>
+  <footer class="site-foot">
+    <p class="site-foot-name">Harris Han</p>
+    <p class="site-foot-tag">iOS, smart contracts &amp; on-chain payments.</p>
+    <nav class="site-foot-links" aria-label="联系方式"><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer me">GitHub ↗</a><a href="https://x.com/harris913957163" target="_blank" rel="noreferrer me">X ↗</a><a href="https://www.linkedin.com/in/harris-han-235942111/" target="_blank" rel="noreferrer me">LinkedIn ↗</a><a href="mailto:harrishanhui@gmail.com">Email</a><a href="/atom.xml">RSS</a></nav>
+  </footer>
+</body>
+</html>

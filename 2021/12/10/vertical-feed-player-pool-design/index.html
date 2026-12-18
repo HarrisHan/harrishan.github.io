@@ -1,0 +1,186 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>竖屏短视频 Feed 的播放器设计：复用池、预加载与边下边播 — Harris Han</title>
+  <meta name="description" content="在一个视频 App 里做竖屏上下滑 Feed：用播放器池控制实例和解码器数量，预加载下一条，选对切换时机，再用 AVAssetResourceLoaderDelegate 做边下边播缓存。">
+  <meta name="author" content="Harris Han">
+  <link rel="canonical" href="https://harrishan.github.io/2021/12/10/vertical-feed-player-pool-design/">
+  <meta property="og:site_name" content="Harris Han">
+  <meta property="og:title" content="竖屏短视频 Feed 的播放器设计：复用池、预加载与边下边播">
+  <meta property="og:description" content="在一个视频 App 里做竖屏上下滑 Feed：用播放器池控制实例和解码器数量，预加载下一条，选对切换时机，再用 AVAssetResourceLoaderDelegate 做边下边播缓存。">
+  <meta property="og:url" content="https://harrishan.github.io/2021/12/10/vertical-feed-player-pool-design/">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231d1d1b'/%3E%3Cpath d='M18 17v30M46 17v30M18 32h28' stroke='%23f2eee6' stroke-width='7'/%3E%3Ccircle cx='47' cy='17' r='6' fill='%23c84a32'/%3E%3C/svg%3E">
+  <link rel="alternate" type="application/atom+xml" title="Harris Han" href="/atom.xml">
+  <link rel="stylesheet" href="/css/style.css?v=20261218">
+  <meta property="og:type" content="article">
+  <meta property="article:published_time" content="2021-12-10">
+</head>
+<body class="post-page">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="masthead">
+    <a class="wordmark" href="/" aria-label="Harris Han 首页">Harris Han<span class="wordmark-mark">.</span></a>
+    <nav class="primary-nav" aria-label="主导航"><a href="/">首页</a><a class="is-current" aria-current="page" href="/archives/">文章</a><a href="/aboutme/">经历</a><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer">GitHub ↗</a></nav>
+  </header>
+  <main id="main" class="shell">
+    <article class="post">
+      <header class="post-head">
+        <p class="post-meta"><time datetime="2021-12-10">2021.12.10</time><span>·</span><a href="/archives/#iqiyi">iQIYI 时期</a><span>·</span>约 16 分钟</p>
+        <h1>竖屏短视频 Feed 的播放器设计：复用池、预加载与边下边播</h1>
+        <p class="post-dek">在一个视频 App 里做竖屏上下滑 Feed：用播放器池控制实例和解码器数量，预加载下一条，选对切换时机，再用 AVAssetResourceLoaderDelegate 做边下边播缓存。</p>
+        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#AVFoundation">AVFoundation</a><a class="tag" href="/tags/#短视频">短视频</a><a class="tag" href="/tags/#性能优化">性能优化</a></p>
+      </header>
+      <div class="prose">
+<p>最近在一个视频 App 里做竖屏上下滑的短视频 Feed。表面上看就是一个全屏分页的列表，每个 cell 里放一个播放器，但真正做下来，问题几乎都集中在播放器的管理上：到底要创建几个播放器、什么时候开始加载下一条、滑动到一半时该不该切、内存和解码器会不会被撑爆，以及同一条视频反复看时能不能不再下载。这篇按做的顺序记录一下。</p>
+
+<h2>一、为什么不能一个 cell 一个播放器</h2>
+<p>最早的版本是每个 cell 自己持有一个 <code>AVPlayer</code> 和 <code>AVPlayerLayer</code>，cell 复用时替换 item。问题很快就暴露了：快速滑动时，好几个 cell 同时处于"正在加载"的状态，网络被分散；更严重的是，在部分机型上同时存在的、挂了视频 item 的播放器多了以后，会偶发拿到 <code>AVError.decoderTemporarilyUnavailable</code>（-11839），表现为黑屏有声或者直接播放失败。视频硬解码器是系统级的有限资源，系统没有公开具体上限，而且和分辨率、编码格式有关，所以不能赌它够用。</p>
+<p>结论是播放器数量必须由一个中心对象来管理，而不是交给 cell。我们定的上限是 3 个：当前、下一条、上一条。超过这个数量的播放器会被回收，回收时调用 <code>replaceCurrentItem(with: nil)</code> 释放 item 和解码资源。</p>
+
+<h2>二、播放器池</h2>
+<p>池子对外只提供两个能力：按视频 ID 取一个播放器（没有就从空闲的里分配），以及告诉池子"当前位置是第几条"，由池子自己决定保留哪些、回收哪些。cell 只负责把拿到的 <code>AVPlayerLayer</code> 加到自己的视图上，不持有播放器的生命周期。</p>
+<pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">final</span> <span class="tk-k">class</span> <span class="tk-t">FeedPlayerPool</span> {
+    <span class="tk-k">final</span> <span class="tk-k">class</span> <span class="tk-t">Slot</span> {
+        <span class="tk-k">let</span> player = <span class="tk-t">AVPlayer</span>()
+        <span class="tk-k">let</span> layer: <span class="tk-t">AVPlayerLayer</span>
+        <span class="tk-k">var</span> videoID: <span class="tk-t">String</span>?
+        <span class="tk-k">init</span>() {
+            layer = <span class="tk-t">AVPlayerLayer</span>(player: player)
+            layer.videoGravity = .resizeAspectFill
+            player.automaticallyWaitsToMinimizeStalling = <span class="tk-k">false</span>
+        }
+    }
+
+    <span class="tk-k">private</span> <span class="tk-k">var</span> slots: [<span class="tk-t">Slot</span>] = (<span class="tk-n">0</span>..&lt;<span class="tk-n">3</span>).map { _ <span class="tk-k">in</span> <span class="tk-t">Slot</span>() }
+
+    <span class="tk-c">/// 只查不分配，用于暂停之类的操作</span>
+    <span class="tk-k">func</span> existingSlot(<span class="tk-k">for</span> id: <span class="tk-t">String</span>) -&gt; <span class="tk-t">Slot</span>? {
+        slots.first { $<span class="tk-n">0</span>.videoID == id }
+    }
+
+    <span class="tk-k">func</span> slot(<span class="tk-k">for</span> video: <span class="tk-t">FeedVideo</span>) -&gt; <span class="tk-t">Slot</span> {
+        <span class="tk-k">if</span> <span class="tk-k">let</span> s = slots.first(<span class="tk-k">where</span>: { $<span class="tk-n">0</span>.videoID == video.id }) { <span class="tk-k">return</span> s }
+        <span class="tk-k">let</span> s = slots.first(<span class="tk-k">where</span>: { $<span class="tk-n">0</span>.videoID == <span class="tk-k">nil</span> }) ?? slots[<span class="tk-n">0</span>]
+        s.player.pause()
+        s.videoID = video.id
+        s.player.replaceCurrentItem(with: <span class="tk-t">AVPlayerItem</span>(url: video.playbackURL))
+        <span class="tk-k">return</span> s
+    }
+
+    <span class="tk-c">/// 只保留 keepIDs 里的视频，其余释放 item</span>
+    <span class="tk-k">func</span> retain(only keepIDs: <span class="tk-t">Set</span>&lt;<span class="tk-t">String</span>&gt;) {
+        <span class="tk-k">for</span> s <span class="tk-k">in</span> slots <span class="tk-k">where</span> s.videoID.map({ !keepIDs.contains($<span class="tk-n">0</span>) }) ?? <span class="tk-k">false</span> {
+            s.player.pause()
+            s.player.replaceCurrentItem(with: <span class="tk-k">nil</span>)
+            s.videoID = <span class="tk-k">nil</span>
+        }
+    }
+}
+</code></pre>
+<p>这里的 <code>playbackURL</code> 后面会被换成自定义 scheme 的地址，用来接入缓存，第四节再说。另外，<code>AVPlayerLayer</code> 从一个 cell 移到另一个 cell 时，要在 <code>CATransaction</code> 里关掉隐式动画，否则会看到画面从旧位置飞过来。</p>
+
+<h2>三、预加载和切换时机</h2>
+<p>当前这条开始播放之后，池子会立刻给下一条分配播放器并挂上 item，但不调用 <code>play()</code>。挂了 item 的播放器会开始加载数据，等滑过去时通常首帧已经就绪，用户感觉不到起播。预加载的下一条需要限制缓冲量，我们把它的 <code>preferredForwardBufferDuration</code> 设得比较小，切成当前条之后再恢复成 0，交给系统决定。否则用户停在当前条时，下一条会在后台一直下载，浪费流量和带宽。</p>
+<p>切换时机我前后改过两次。第一版在 <code>scrollViewDidEndDecelerating</code> 里切，体验上会慢半拍：手指一松，页面要等减速动画结束才开始播。第二版改成在 <code>scrollViewWillEndDragging(_:withVelocity:targetContentOffset:)</code> 里根据目标偏移量算出最终会停在哪一页，提前开始切，但这时页面还在动，画面跟着滑入时就已经在播放了，效果好很多。</p>
+<pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">func</span> scrollViewWillEndDragging(_ scrollView: <span class="tk-t">UIScrollView</span>,
+                               withVelocity velocity: <span class="tk-t">CGPoint</span>,
+                               targetContentOffset: <span class="tk-t">UnsafeMutablePointer</span>&lt;<span class="tk-t">CGPoint</span>&gt;) {
+    <span class="tk-k">let</span> pageHeight = scrollView.bounds.height
+    <span class="tk-k">let</span> target = <span class="tk-t">Int</span>((targetContentOffset.pointee.y / pageHeight).rounded())
+    <span class="tk-k">guard</span> target != currentIndex, videos.indices.contains(target) <span class="tk-k">else</span> { <span class="tk-k">return</span> }
+
+    pool.existingSlot(<span class="tk-k">for</span>: videos[currentIndex].id)?.player.pause()
+    currentIndex = target
+
+    <span class="tk-c">// 先回收窗口外的播放器，再分配，避免误占正在用的 slot</span>
+    <span class="tk-k">let</span> window = max(<span class="tk-n">0</span>, target - <span class="tk-n">1</span>)...min(videos.count - <span class="tk-n">1</span>, target + <span class="tk-n">1</span>)
+    pool.retain(only: <span class="tk-t">Set</span>(window.map { videos[$<span class="tk-n">0</span>].id }))
+
+    <span class="tk-k">let</span> current = pool.slot(<span class="tk-k">for</span>: videos[target])
+    current.player.currentItem?.preferredForwardBufferDuration = <span class="tk-n">0</span>
+    current.player.play()
+
+    <span class="tk-k">if</span> target + <span class="tk-n">1</span> &lt; videos.count {
+        <span class="tk-k">let</span> next = pool.slot(<span class="tk-k">for</span>: videos[target + <span class="tk-n">1</span>])
+        next.player.currentItem?.preferredForwardBufferDuration = <span class="tk-n">2</span>
+    }
+}
+</code></pre>
+<p>还有两个细节。上一条要保留，因为用户往回滑是很常见的操作，保留着可以直接继续播，不用重新加载；页面离开、进入后台或收到内存警告时，池子要把除当前条之外的播放器都释放掉，并且先暂停当前条。</p>
+
+<h2>四、边下边播：AVAssetResourceLoaderDelegate</h2>
+<p>短视频的特点是同一条会被反复看，用户往回滑、重播都很常见。AVPlayer 自己的缓存不受我们控制，所以我们用 <code>AVAssetResourceLoaderDelegate</code> 接管数据加载：把播放地址的 scheme 改成一个自定义的（比如把 <code>https</code> 换成 <code>feedcache</code>），AVURLAsset 不认识这个 scheme，就会把每个数据请求交给 delegate。delegate 先查本地缓存文件，缺的区间再用 <code>URLSession</code> 去原地址按 Range 下载，一边写入缓存，一边回填给播放器。</p>
+<pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">final</span> <span class="tk-k">class</span> <span class="tk-t">CachingLoader</span>: <span class="tk-t">NSObject</span>, <span class="tk-t">AVAssetResourceLoaderDelegate</span> {
+    <span class="tk-k">func</span> resourceLoader(_ loader: <span class="tk-t">AVAssetResourceLoader</span>,
+                        shouldWaitForLoadingOfRequestedResource req: <span class="tk-t">AVAssetResourceLoadingRequest</span>) -&gt; <span class="tk-t">Bool</span> {
+        <span class="tk-k">guard</span> <span class="tk-k">let</span> originURL = req.request.url?.replacingScheme(with: <span class="tk-s">"https"</span>) <span class="tk-k">else</span> { <span class="tk-k">return</span> <span class="tk-k">false</span> }
+        <span class="tk-k">let</span> cache = <span class="tk-t">MediaCache</span>.shared.file(<span class="tk-k">for</span>: originURL)
+
+        <span class="tk-k">if</span> <span class="tk-k">let</span> info = req.contentInformationRequest, <span class="tk-k">let</span> meta = cache.meta {
+            info.contentType = <span class="tk-t">AVFileType</span>.mp4.rawValue   <span class="tk-c">// UTI：public.mpeg-4</span>
+            info.contentLength = meta.length
+            info.isByteRangeAccessSupported = <span class="tk-k">true</span>
+        }
+
+        <span class="tk-k">guard</span> <span class="tk-k">let</span> data = req.dataRequest <span class="tk-k">else</span> { req.finishLoading(); <span class="tk-k">return</span> <span class="tk-k">true</span> }
+        <span class="tk-k">let</span> start = data.currentOffset
+        <span class="tk-k">let</span> length = data.requestsAllDataToEndOfResource
+            ? (cache.meta?.length ?? <span class="tk-n">0</span>) - start
+            : <span class="tk-t">Int64</span>(data.requestedLength)
+
+        <span class="tk-c">// 先回填本地已有的部分，缺的区间交给下载任务</span>
+        <span class="tk-k">if</span> <span class="tk-k">let</span> cached = cache.read(offset: start, length: length) {
+            data.respond(with: cached)
+            <span class="tk-k">if</span> <span class="tk-t">Int64</span>(cached.count) == length { req.finishLoading(); <span class="tk-k">return</span> <span class="tk-k">true</span> }
+        }
+        <span class="tk-t">Downloader</span>.shared.fetch(originURL, from: data.currentOffset, <span class="tk-k">for</span>: req, writingTo: cache)
+        <span class="tk-k">return</span> <span class="tk-k">true</span>
+    }
+
+    <span class="tk-k">func</span> resourceLoader(_ loader: <span class="tk-t">AVAssetResourceLoader</span>,
+                        didCancel req: <span class="tk-t">AVAssetResourceLoadingRequest</span>) {
+        <span class="tk-t">Downloader</span>.shared.cancel(<span class="tk-k">for</span>: req)
+    }
+}
+
+<span class="tk-k">extension</span> <span class="tk-t">URL</span> {
+    <span class="tk-k">func</span> replacingScheme(with scheme: <span class="tk-t">String</span>) -&gt; <span class="tk-t">URL</span>? {
+        <span class="tk-k">var</span> c = <span class="tk-t">URLComponents</span>(url: <span class="tk-k">self</span>, resolvingAgainstBaseURL: <span class="tk-k">false</span>)
+        c?.scheme = scheme
+        <span class="tk-k">return</span> c?.url
+    }
+}
+
+<span class="tk-c">// 创建 asset 时（片源地址都是 https，这里可以强制解包）</span>
+<span class="tk-k">let</span> asset = <span class="tk-t">AVURLAsset</span>(url: url.replacingScheme(with: <span class="tk-s">"feedcache"</span>)!)
+asset.resourceLoader.setDelegate(loader, queue: loaderQueue)
+</code></pre>
+<p>这套方案踩过的坑比较多：</p>
+<ul>
+<li><strong>只适合单文件 MP4</strong>。HLS 的 playlist 和分片如果也用自定义 scheme 接管，要改写 playlist 里的地址，复杂度高很多，所以短视频片源统一使用 MP4。</li>
+<li><strong>moov 必须在文件头</strong>。如果 moov box 在文件末尾，播放器起播前会先请求文件尾部，边下边播就变成了先跳到最后再下载。转码时要加 faststart，客户端也要能处理这种文件，不能假设一定是顺序请求。</li>
+<li><strong>contentInformationRequest 第一次必须填对</strong>。第一次请求通常只要前两个字节来探测文件信息，这时还没有缓存元数据，要先发一个小的 Range 请求，从响应头里拿到总长度再回填。<code>contentType</code> 要填 UTI，而不是 MIME 类型，填错会直接导致播放失败。</li>
+<li><strong>请求会被频繁取消</strong>。播放器 seek 或者缓冲策略变化时，会取消旧请求并发出新请求，<code>didCancel</code> 里一定要取消对应的下载任务，否则多个下载会重复写同一个文件区间。</li>
+<li><strong>缓存要记录已下载区间</strong>。缓存文件不是从头连续写入的，需要单独记录哪些区间已经下载完成，读取时按区间判断，不能简单用文件大小来判断。</li>
+</ul>
+
+<h2>五、生命周期里的细节</h2>
+<p>播放器池做好之后，剩下的问题大多和生命周期有关。第一个是循环播放。短视频播完要自动重播，系统提供了 <code>AVPlayerLooper</code>，但它要求使用 <code>AVQueuePlayer</code>，并且会在内部复制多个 item，和我们的池子模型不太合。我们的做法是监听 <code>AVPlayerItemDidPlayToEndTime</code> 通知，收到后 <code>seek(to: .zero)</code> 再 <code>play()</code>。因为数据已经在缓存里，重播基本没有等待。通知要在 slot 换 item 的时候重新绑定，否则会收到上一条视频的结束事件，导致当前视频被意外跳回开头。</p>
+<p>第二个是黑屏。<code>AVPlayerLayer</code> 在首帧出来之前是黑的，滑到下一条时如果预加载还没完成，用户会看到短暂的黑屏。每个 cell 先放一张封面图，观察 layer 的 <code>isReadyForDisplay</code>，变为 <code>true</code> 后再隐藏封面。另外，slot 被分配给新视频时，layer 上还残留着上一条视频的最后一帧，如果不先显示封面挡住，就会闪一下旧画面。</p>
+<p>第三个是音频。Feed 一般希望在静音开关打开时也能出声，要把 <code>AVAudioSession</code> 的 category 设为 <code>.playback</code>；同时要处理电话、闹钟等打断，在 <code>AVAudioSession.interruptionNotification</code> 里暂停，打断结束后根据 options 判断是否恢复。还有一个容易被忽略的点：用户从 Feed 进入其他页面，比如评论或个人主页，当前条要暂停，但不要释放，回来时能接着播放。只有真正离开 Feed 页面时，才清空整个池子。</p>
+<p>KVO 观察者的管理也要放在 slot 里统一做。每次换 item 时先移除旧的观察，再给新 item 添加，否则很容易出现观察对象已经释放但观察者还在的问题，在旧系统上会直接崩溃。</p>
+
+<h2>小结</h2>
+<p>竖屏 Feed 的流畅感，基本取决于播放器怎么管：数量要有上限，由一个池子统一分配和回收，不交给 cell；下一条要提前挂 item，但要限制缓冲量；切换时机放在手指松开时，而不是滚动停止后；反复观看的内容通过 resource loader 自己缓存。这些做完之后，滑动切换基本做到了即滑即播，内存和解码失败的问题也明显减少了。</p>
+      </div>
+    </article>
+    <nav class="pager" aria-label="上一篇 / 下一篇"><a class="pager-prev" href="/2021/11/19/new-ios-app-infrastructure-checklist/"><span>← 更早</span>从零启动一个新 App 的工程基建清单</a><a class="pager-next" href="/2022/04/22/swiftui-production-project-from-scratch/"><span>更新 →</span>SwiftUI 从零搭一个生产项目：iOS 15 基线下的状态管理、网络层与 UIKit 边界</a></nav>
+  </main>
+  <footer class="site-foot">
+    <p class="site-foot-name">Harris Han</p>
+    <p class="site-foot-tag">iOS, smart contracts &amp; on-chain payments.</p>
+    <nav class="site-foot-links" aria-label="联系方式"><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer me">GitHub ↗</a><a href="https://x.com/harris913957163" target="_blank" rel="noreferrer me">X ↗</a><a href="https://www.linkedin.com/in/harris-han-235942111/" target="_blank" rel="noreferrer me">LinkedIn ↗</a><a href="mailto:harrishanhui@gmail.com">Email</a><a href="/atom.xml">RSS</a></nav>
+  </footer>
+</body>
+</html>
