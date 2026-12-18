@@ -1,59 +1,140 @@
 {
   "base_url": "https://harrishan.github.io",
   "css_version": "20261218",
-  "description": "Harris Han 的技术博客：八年 iOS，现在做智能合约与链上支付。记录实现细节、性能取舍和踩过的坑。",
+  "description": "Harris Han 的技术博客：从 iOS 到智能合约与链上支付，记录实现细节、性能取舍和踩过的坑。",
   "eyebrow": "工程笔记 · 2016 — 至今",
-  "intro": "我是 Harris。前八年写 iOS，从 Objective-C 一路写到 SwiftUI，也做过 Flutter、IM 和移动端 CI/CD；这两年转到 Web3，写智能合约和链上支付的后端服务。这里记录每个阶段真正踩过的问题。",
+  "intro": "我是 Harris。从 Objective-C 一路写到 SwiftUI，也做过 Flutter、IM 和移动端 CI/CD；这两年转到 Web3，写智能合约和链上支付的后端服务。这里记录每个阶段真正踩过的问题。",
   "stack": "Swift · Objective-C · Flutter · Solidity · Java · TypeScript",
   "footer_tagline": "iOS, smart contracts & on-chain payments.",
-  "about_lead": "iOS 工程师出身，做了八年客户端；2024 年起转向 Web3，写智能合约和链上支付服务。习惯把想清楚的东西写下来。",
+  "about_lead": "iOS 工程师出身；2024 年起转向 Web3，写智能合约和链上支付服务。习惯把想清楚的东西写下来。",
   "motto": "技术债迟早要还。宁可慢一点，也要保证质量。",
   "now": [
-    {"title": "智能合约", "text": "签名支付（EIP-712 / Permit2 / ERC-3009）、EIP-7702、权限边界与合约安全。"},
-    {"title": "链上服务", "text": "Java 后端里的交易发送、到账核验、幂等和结果未知的处理。"},
-    {"title": "客户端", "text": "Swift / SwiftUI，以及钱包类 App 的密钥安全与交易体验。"}
+    {
+      "title": "智能合约",
+      "text": "签名支付（EIP-712 / Permit2 / ERC-3009）、EIP-7702、权限边界与合约安全。"
+    },
+    {
+      "title": "链上服务",
+      "text": "Java 后端里的交易发送、到账核验、幂等和结果未知的处理。"
+    },
+    {
+      "title": "客户端",
+      "text": "Swift / SwiftUI，以及钱包类 App 的密钥安全与交易体验。"
+    }
   ],
   "eras": [
     {
-      "key": "dcs", "company": "DCS Card Centre", "role": "Senior Engineer",
-      "from": "2024-07", "to": null,
+      "key": "dcs",
+      "company": "DCS Card Centre",
+      "role": "Senior Engineer",
+      "from": "2024-07",
+      "to": null,
       "focus": "Web3 App、智能合约与链上支付",
-      "bullets": ["负责 DCS Web3 App 的 iOS 开发", "参与加密支付基础设施：Solidity 合约与 Java 链上服务"]
+      "bullets": [
+        "负责 DCS Web3 App 的 iOS 开发",
+        "参与加密支付基础设施：Solidity 合约与 Java 链上服务"
+      ]
     },
     {
-      "key": "binanceus", "company": "Binance.US", "role": "Senior iOS Engineer",
-      "from": "2022-01", "to": "2024-06",
+      "key": "binanceus",
+      "company": "Binance.US",
+      "role": "Senior iOS Engineer",
+      "from": "2022-01",
+      "to": "2024-06",
       "focus": "DeFi、Apple Pay、Web3 钱包、SwiftUI",
-      "bullets": ["负责 DeFi 模块", "接入 Apple Pay", "Web3 钱包开发", "从零搭建 SwiftUI 项目", "用 GitHub Actions 优化研发流程，负责 iOS 团队 CI/CD"]
+      "bullets": [
+        "负责 DeFi 模块",
+        "接入 Apple Pay",
+        "Web3 钱包开发",
+        "从零搭建 SwiftUI 项目",
+        "用 GitHub Actions 优化研发流程，负责 iOS 团队 CI/CD"
+      ]
     },
     {
-      "key": "iqiyi", "company": "爱奇艺", "role": "Senior iOS Engineer",
-      "from": "2021-04", "to": "2021-12",
+      "key": "iqiyi",
+      "company": "爱奇艺",
+      "role": "Senior iOS Engineer",
+      "from": "2021-04",
+      "to": "2021-12",
       "focus": "电商插件、新 App 从零搭建",
-      "bullets": ["开发爱奇艺 App 内的电商插件", "从零开发 FOURTRY App", "开发与维护饭饭星球 App", "为全部 iOS 项目落地 CI/CD"]
+      "bullets": [
+        "开发爱奇艺 App 内的电商插件",
+        "从零开发 FOURTRY App",
+        "开发与维护饭饭星球 App",
+        "为全部 iOS 项目落地 CI/CD"
+      ]
     },
     {
-      "key": "kidswant", "company": "孩子王", "role": "Senior iOS Engineer",
-      "from": "2018-01", "to": "2021-04",
+      "key": "kidswant",
+      "company": "孩子王",
+      "role": "Senior iOS Engineer",
+      "from": "2018-01",
+      "to": "2021-04",
       "focus": "IM SDK、群机器人、Flutter、移动端 CI/CD",
-      "bullets": ["负责公司微信机器人核心技术", "移动团队持续集成与交付", "升级 Flutter 基础库，接入新的 Flutter 项目", "负责 B 端 App", "自研 IM SDK", "攻关新技术问题"]
+      "bullets": [
+        "负责公司微信机器人核心技术",
+        "移动团队持续集成与交付",
+        "升级 Flutter 基础库，接入新的 Flutter 项目",
+        "负责 B 端 App",
+        "自研 IM SDK",
+        "攻关新技术问题"
+      ]
     },
     {
-      "key": "ngs", "company": "NGS", "role": "iOS Engineer",
-      "from": "2016-05", "to": "2017-11",
+      "key": "ngs",
+      "company": "NGS",
+      "role": "iOS Engineer",
+      "from": "2016-05",
+      "to": "2017-11",
       "focus": "Objective-C 到 Swift 的过渡",
-      "bullets": ["iOS 应用开发，经历从 Objective-C 到 Swift 的迁移"]
+      "bullets": [
+        "iOS 应用开发，经历从 Objective-C 到 Swift 的迁移"
+      ]
     }
   ],
-  "education": {"school": "烟台大学", "degree": "通信工程 · 本科", "when": "2011.09 — 2015.06"},
+  "education": {
+    "school": "烟台大学",
+    "degree": "通信工程 · 本科",
+    "when": "2011.09 — 2015.06"
+  },
   "early_projects": [
-    {"name": "Tuso 图说", "text": "动态短视频影像与瀑布流日记相册，带滤镜和图文明信片。"},
-    {"name": "人人理财师", "text": "把线下理财师服务搬到线上的平台，含即时通讯和一对一服务。"},
-    {"name": "金融猪", "text": "连接理财经纪人与金融资产方的平台。"},
-    {"name": "胶东头条", "text": "烟台本地新闻客户端（原胶东在线）。"}
+    {
+      "name": "Tuso 图说",
+      "text": "动态短视频影像与瀑布流日记相册，带滤镜和图文明信片。"
+    },
+    {
+      "name": "人人理财师",
+      "text": "把线下理财师服务搬到线上的平台，含即时通讯和一对一服务。"
+    },
+    {
+      "name": "金融猪",
+      "text": "连接理财经纪人与金融资产方的平台。"
+    },
+    {
+      "name": "胶东头条",
+      "text": "烟台本地新闻客户端（原胶东在线）。"
+    }
   ],
   "social": [
-    {"label": "GitHub", "display": "github.com/HarrisHan", "url": "https://github.com/HarrisHan"},
-    {"label": "Email", "display": "harrishanhui@gmail.com", "url": "mailto:harrishanhui@gmail.com"}
+    {
+      "label": "GitHub",
+      "display": "github.com/HarrisHan",
+      "url": "https://github.com/HarrisHan"
+    },
+    {
+      "label": "X",
+      "display": "@harris913957163",
+      "url": "https://x.com/harris913957163"
+    },
+    {
+      "label": "LinkedIn",
+      "display": "in/harris-han-235942111",
+      "url": "https://www.linkedin.com/in/harris-han-235942111/"
+    },
+    {
+      "label": "Email",
+      "display": "harrishanhui@gmail.com",
+      "url": "mailto:harrishanhui@gmail.com"
+    }
   ]
 }
