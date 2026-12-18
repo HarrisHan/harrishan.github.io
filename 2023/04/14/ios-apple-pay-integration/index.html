@@ -1,0 +1,170 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>iOS 接入 Apple Pay：从 Merchant ID 到支付令牌落到后端 — Harris Han</title>
+  <meta name="description" content="iOS 接入 Apple Pay 的完整链路：证书配置、PassKit 流程、令牌原样传给后端，以及测试与审核经验。">
+  <meta name="author" content="Harris Han">
+  <link rel="canonical" href="https://harrishan.github.io/2023/04/14/ios-apple-pay-integration/">
+  <meta property="og:site_name" content="Harris Han">
+  <meta property="og:title" content="iOS 接入 Apple Pay：从 Merchant ID 到支付令牌落到后端">
+  <meta property="og:description" content="iOS 接入 Apple Pay 的完整链路：证书配置、PassKit 流程、令牌原样传给后端，以及测试与审核经验。">
+  <meta property="og:url" content="https://harrishan.github.io/2023/04/14/ios-apple-pay-integration/">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231d1d1b'/%3E%3Cpath d='M18 17v30M46 17v30M18 32h28' stroke='%23f2eee6' stroke-width='7'/%3E%3Ccircle cx='47' cy='17' r='6' fill='%23c84a32'/%3E%3C/svg%3E">
+  <link rel="alternate" type="application/atom+xml" title="Harris Han" href="/atom.xml">
+  <link rel="stylesheet" href="/css/style.css?v=20261218">
+  <meta property="og:type" content="article">
+  <meta property="article:published_time" content="2023-04-14">
+</head>
+<body class="post-page">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="masthead">
+    <a class="wordmark" href="/" aria-label="Harris Han 首页">Harris Han<span class="wordmark-mark">.</span></a>
+    <nav class="primary-nav" aria-label="主导航"><a href="/">首页</a><a class="is-current" aria-current="page" href="/archives/">文章</a><a href="/aboutme/">经历</a><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer">GitHub ↗</a></nav>
+  </header>
+  <main id="main" class="shell">
+    <article class="post">
+      <header class="post-head">
+        <p class="post-meta"><time datetime="2023-04-14">2023.04.14</time><span>·</span><a href="/archives/#binanceus">Binance.US 时期</a><span>·</span>约 11 分钟</p>
+        <h1>iOS 接入 Apple Pay：从 Merchant ID 到支付令牌落到后端</h1>
+        <p class="post-dek">iOS 接入 Apple Pay 的完整链路：证书配置、PassKit 流程、令牌原样传给后端，以及测试与审核经验。</p>
+        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#Apple Pay">Apple Pay</a><a class="tag" href="/tags/#支付">支付</a></p>
+      </header>
+      <div class="prose">
+<p>最近在 App 里接了 Apple Pay，用户可以直接用钱包里的银行卡付款。前端代码量其实不大，真正花时间的是证书配置、和后端以及支付服务商对齐令牌格式、还有测试环境。这篇按接入顺序把整条链路讲一遍。</p>
+
+<h2>先理清各方角色</h2>
+<p>Apple Pay 本身不处理资金，它只负责在设备上安全地拿到一张卡的支付凭证，并加密成一个支付令牌（payment token）。真正发起扣款的是你的支付服务商（PSP）或收单方。一次支付的数据流大概是：</p>
+<ol>
+<li>App 构造支付请求，弹出 Apple Pay 面板；</li>
+<li>用户用 Face ID / Touch ID 授权，系统返回加密的支付令牌；</li>
+<li>App 把令牌原样发给自己的后端；</li>
+<li>后端把令牌交给 PSP，由 PSP 解密并向卡组织发起授权；</li>
+<li>后端把结果返回 App，App 告诉系统成功或失败，面板关闭。</li>
+</ol>
+<p>理解这一点很重要：App 端拿不到、也不应该拿到卡号。令牌是用你的支付处理证书对应的公钥加密的，只有持有私钥的一方才能解开。</p>
+
+<h2>Merchant ID 与证书</h2>
+<p>在开发者后台需要准备三样东西：</p>
+<ul>
+<li><strong>Merchant ID</strong>：形如 <code>merchant.com.example.app</code>，一个标识符，可以按环境建多个。</li>
+<li><strong>Apple Pay Payment Processing Certificate</strong>：令牌就是用它的公钥加密的。如果由 PSP 解密（绝大多数情况），CSR 由 PSP 生成，你上传到 Apple 后把生成的证书再交回给 PSP。私钥始终在 PSP 那边。</li>
+<li><strong>App 的 Capability</strong>：在 Xcode 的 Signing &amp; Capabilities 里打开 Apple Pay，勾上对应的 Merchant ID，这会写进 entitlements，描述文件也要重新生成。</li>
+</ul>
+<p>Merchant Identity Certificate 是给 Web 上的 Apple Pay 做商户校验用的，纯原生 App 场景不需要。证书有效期大约两年多，到期前要和 PSP 一起轮换，建议一开始就把到期日记下来。</p>
+
+<h2>PassKit 支付流程</h2>
+<p>先判断能不能展示 Apple Pay 按钮。这里有两个层级：设备支持 Apple Pay，以及用户钱包里有我们支持的卡网络的卡。</p>
+<pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">import</span> <span class="tk-t">PassKit</span>
+
+<span class="tk-k">enum</span> <span class="tk-t">ApplePayAvailability</span> {
+    <span class="tk-k">case</span> unavailable          <span class="tk-c">// 设备或地区不支持，不展示按钮</span>
+    <span class="tk-k">case</span> needsSetup           <span class="tk-c">// 支持但没有可用卡，展示"设置 Apple Pay"</span>
+    <span class="tk-k">case</span> ready
+}
+
+<span class="tk-k">let</span> supportedNetworks: [<span class="tk-t">PKPaymentNetwork</span>] = [.visa, .masterCard, .amex, .discover]
+
+<span class="tk-k">func</span> checkApplePay() -&gt; <span class="tk-t">ApplePayAvailability</span> {
+    <span class="tk-k">guard</span> <span class="tk-t">PKPaymentAuthorizationController</span>.canMakePayments() <span class="tk-k">else</span> { <span class="tk-k">return</span> .unavailable }
+    <span class="tk-k">return</span> <span class="tk-t">PKPaymentAuthorizationController</span>.canMakePayments(usingNetworks: supportedNetworks)
+        ? .ready : .needsSetup
+}</code></pre>
+<p>按钮一定用系统的 <code>PKPaymentButton</code>，类型选 <code>.buy</code> 或 <code>.setUp</code>，不要自己画。然后构造请求并展示面板。我们用的是 <code>PKPaymentAuthorizationController</code>，它不依赖 UIViewController，放在 SwiftUI 里更方便：</p>
+<pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">final</span> <span class="tk-k">class</span> <span class="tk-t">ApplePayCoordinator</span>: <span class="tk-t">NSObject</span>, <span class="tk-t">PKPaymentAuthorizationControllerDelegate</span> {
+    <span class="tk-k">private</span> <span class="tk-k">var</span> completion: ((<span class="tk-t">Bool</span>) -&gt; <span class="tk-t">Void</span>)?
+    <span class="tk-k">private</span> <span class="tk-k">let</span> api: <span class="tk-t">PaymentAPI</span>
+
+    <span class="tk-k">init</span>(api: <span class="tk-t">PaymentAPI</span>) { <span class="tk-k">self</span>.api = api }
+
+    <span class="tk-k">func</span> pay(orderId: <span class="tk-t">String</span>, amount: <span class="tk-t">NSDecimalNumber</span>, completion: <span class="tk-k">@escaping</span> (<span class="tk-t">Bool</span>) -&gt; <span class="tk-t">Void</span>) {
+        <span class="tk-k">let</span> request = <span class="tk-t">PKPaymentRequest</span>()
+        request.merchantIdentifier = <span class="tk-s">"merchant.com.example.app"</span>
+        request.countryCode = <span class="tk-s">"US"</span>
+        request.currencyCode = <span class="tk-s">"USD"</span>
+        request.supportedNetworks = supportedNetworks
+        request.merchantCapabilities = .capability3DS
+        request.paymentSummaryItems = [
+            <span class="tk-t">PKPaymentSummaryItem</span>(label: <span class="tk-s">"订单金额"</span>, amount: amount),
+            <span class="tk-c">// 最后一项是总计，label 显示为商户名</span>
+            <span class="tk-t">PKPaymentSummaryItem</span>(label: <span class="tk-s">"Example Store"</span>, amount: amount)
+        ]
+        request.applicationData = orderId.data(using: .utf8)
+
+        <span class="tk-k">self</span>.completion = completion
+        <span class="tk-k">let</span> controller = <span class="tk-t">PKPaymentAuthorizationController</span>(paymentRequest: request)
+        controller.delegate = <span class="tk-k">self</span>
+        controller.present { presented <span class="tk-k">in</span>
+            <span class="tk-k">if</span> !presented { completion(<span class="tk-k">false</span>) }
+        }
+    }
+
+    <span class="tk-k">func</span> paymentAuthorizationController(
+        _ controller: <span class="tk-t">PKPaymentAuthorizationController</span>,
+        didAuthorizePayment payment: <span class="tk-t">PKPayment</span>,
+        handler: <span class="tk-k">@escaping</span> (<span class="tk-t">PKPaymentAuthorizationResult</span>) -&gt; <span class="tk-t">Void</span>
+    ) {
+        <span class="tk-t">Task</span> { <span class="tk-k">@MainActor</span> <span class="tk-k">in</span>
+            <span class="tk-k">do</span> {
+                <span class="tk-k">try</span> <span class="tk-k">await</span> api.submitApplePayToken(payment.token.paymentData)
+                handler(<span class="tk-t">PKPaymentAuthorizationResult</span>(status: .success, errors: <span class="tk-k">nil</span>))
+                completion?(<span class="tk-k">true</span>)
+            } <span class="tk-k">catch</span> {
+                handler(<span class="tk-t">PKPaymentAuthorizationResult</span>(status: .failure, errors: [error]))
+                completion?(<span class="tk-k">false</span>)
+            }
+            completion = <span class="tk-k">nil</span>
+        }
+    }
+
+    <span class="tk-k">func</span> paymentAuthorizationControllerDidFinish(_ controller: <span class="tk-t">PKPaymentAuthorizationController</span>) {
+        controller.dismiss()
+    }
+}</code></pre>
+<p>注意 <code>paymentSummaryItems</code> 的最后一项是总计，它的 label 会显示成"付款给 XXX"，要写商户名而不是"合计"。<code>applicationData</code> 会被哈希后放进令牌里，可以用来把令牌和订单绑定，防止同一个令牌被挪到别的订单上用。</p>
+<p>还有一个时间约束：用户授权后，系统会等你调用 <code>handler</code>，大约 30 秒内不回调面板就会超时报错。所以后端这个接口要快，不要在里面串行做一堆和扣款无关的事情。</p>
+
+<h2>令牌怎么传给后端</h2>
+<p><code>payment.token.paymentData</code> 是一段 JSON 的二进制，大致结构是：</p>
+<pre class="code"><span class="code-lang">json</span><code class="language-json">{
+  <span class="tk-s">"version"</span>: <span class="tk-s">"EC_v1"</span>,
+  <span class="tk-s">"data"</span>: <span class="tk-s">"&lt;base64 加密数据&gt;"</span>,
+  <span class="tk-s">"signature"</span>: <span class="tk-s">"&lt;base64 PKCS7 签名&gt;"</span>,
+  <span class="tk-s">"header"</span>: {
+    <span class="tk-s">"ephemeralPublicKey"</span>: <span class="tk-s">"&lt;base64&gt;"</span>,
+    <span class="tk-s">"publicKeyHash"</span>: <span class="tk-s">"&lt;base64&gt;"</span>,
+    <span class="tk-s">"transactionId"</span>: <span class="tk-s">"&lt;hex&gt;"</span>
+  }
+}</code></pre>
+<p>我们和后端约定的规则很简单：<strong>App 不解析、不修改，整个 paymentData 做 base64 后放进请求体</strong>，再附上订单号和 <code>payment.token.paymentMethod.network</code>、<code>displayName</code> 这些仅用于展示的信息。后端原样转给 PSP。这里踩过一个坑：一开始我们把 paymentData 转成 String 塞进请求的一个字段，后端又按自己的模型解析、重新拼装后转给 PSP，中间多了一层转义，PSP 那边拿到的是带反斜杠的字符串，直接解析失败。签名校验依赖的是解出来的各字段值，不是 JSON 文本本身，但每多一层转换就多一处出错的机会，所以我们干脆规定按字节原样 base64 一次，两端都不碰内容。</p>
+<p>另外几条后端侧的约定：</p>
+<ul>
+<li>令牌不落日志，也不长期存库，它本质上是一次性的支付凭证；</li>
+<li>以 <code>transactionId</code> 或订单号做幂等，App 重试时不会重复扣款；</li>
+<li>App 拿到成功只用于关闭面板和展示，订单最终状态以后端回调为准。</li>
+</ul>
+
+<h2>测试与审核</h2>
+<p>沙盒测试要在 App Store Connect 里建一个 Sandbox Tester 账号，在测试设备上退出真实 Apple ID、登录这个沙盒账号，然后在钱包里添加 Apple 文档里公布的测试卡号。沙盒环境下生成的令牌只能被 PSP 的测试环境接受，所以要确保 App 的测试包、后端测试环境、PSP 沙盒三者对齐，任何一方接到生产就会报解密失败。模拟器也能弹出面板，适合调 UI，但完整链路还是要上真机。</p>
+<p>审核方面我们遇到过或提前规避的几点：</p>
+<ul>
+<li><strong>虚拟商品不能用 Apple Pay。</strong>会员、App 内功能解锁这类数字内容必须走 IAP，Apple Pay 只能用于实物商品或 App 外消费的服务。审核员会看你在卖什么。</li>
+<li><strong>按钮规范。</strong>必须用系统按钮或官方素材，不能改颜色、文案，也不能比其他支付方式的按钮更不显眼。</li>
+<li><strong>入口要可达。</strong>审核员手里不一定有能用的卡，要在审核备注里说明 Apple Pay 入口在哪，必要时提供测试账号。</li>
+<li><strong>Capability 和描述文件不一致。</strong>本地调试正常、提交后在 TestFlight 上按钮不显示，多半是发布用的描述文件没有包含 Apple Pay 权限，重新生成即可。</li>
+</ul>
+
+<h2>小结</h2>
+<p>Apple Pay 在客户端侧的代码不到两百行，难点都在边界上：证书归谁管、令牌按什么格式传、环境怎么对齐。把"App 只是令牌的搬运工"这个原则定下来，客户端、后端和 PSP 的职责就清楚了，排查问题时也知道该看哪一段。</p>
+      </div>
+    </article>
+    <nav class="pager" aria-label="上一篇 / 下一篇"><a class="pager-prev" href="/2022/09/30/ios-cicd-github-actions/"><span>← 更早</span>用 GitHub Actions 重做 iOS CI/CD：缓存、签名与 TestFlight 自动上传</a><a class="pager-next" href="/2023/10/20/mobile-wallet-key-security/"><span>更新 →</span>移动端 Web3 钱包的密钥安全：从助记词到 Secure Enclave 包裹密钥</a></nav>
+  </main>
+  <footer class="site-foot">
+    <p class="site-foot-name">Harris Han</p>
+    <p class="site-foot-tag">iOS, smart contracts &amp; on-chain payments.</p>
+    <nav class="site-foot-links" aria-label="联系方式"><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer me">GitHub ↗</a><a href="mailto:harrishanhui@gmail.com">Email</a><a href="/atom.xml">RSS</a></nav>
+  </footer>
+</body>
+</html>

@@ -1,108 +1,272 @@
-<!DOCTYPE HTML>
-<html>
+<!doctype html>
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  
-  <title>Archives | Harris&#39;Blog | 谨记，技术债迟早要还，宁可慢一点，也要保证高质量</title>
-
-  
-  <meta name="author" content="HarrisHan">
-  
-
-  
-
-  
-
-  <meta id="viewport" name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, minimal-ui">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black">
-
-  
-
-  <meta property="og:site_name" content="Harris&#39;Blog"/>
-
-  
-  <meta property="og:image" content="/favicon.ico"/>
-  
-
-  <link href="/favicon.ico" rel="icon">
-  <link rel="alternate" href="/atom.xml" title="Harris&#39;Blog" type="application/atom+xml">
-  <link rel="stylesheet" href="/css/style.css?v=20260919" media="screen" type="text/css">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>文章 — Harris Han</title>
+  <meta name="description" content="Harris Han 的技术博客：八年 iOS，现在做智能合约与链上支付。记录实现细节、性能取舍和踩过的坑。">
+  <meta name="author" content="Harris Han">
+  <link rel="canonical" href="https://harrishan.github.io/archives/">
+  <meta property="og:site_name" content="Harris Han">
+  <meta property="og:title" content="文章">
+  <meta property="og:description" content="Harris Han 的技术博客：八年 iOS，现在做智能合约与链上支付。记录实现细节、性能取舍和踩过的坑。">
+  <meta property="og:url" content="https://harrishan.github.io/archives/">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231d1d1b'/%3E%3Cpath d='M18 17v30M46 17v30M18 32h28' stroke='%23f2eee6' stroke-width='7'/%3E%3Ccircle cx='47' cy='17' r='6' fill='%23c84a32'/%3E%3C/svg%3E">
+  <link rel="alternate" type="application/atom+xml" title="Harris Han" href="/atom.xml">
+  <link rel="stylesheet" href="/css/style.css?v=20261218">
 </head>
-
-
-<body>
-<div class="blog">
-  <div class="content">
-
-    <header>
-  <div class="site-branding">
-    <h1 class="site-title">
-      <a href="/">Harris&#39;Blog</a>
-    </h1>
-    <p class="site-description">谨记，技术债迟早要还，宁可慢一点，也要保证高质量</p>
-  </div>
-  <nav class="site-navigation">
-    <ul>
-        <li><a href="/">Home</a></li>
-        <li><a href="/archives">Archives</a></li>
-        <li><a href="https://github.com/HarrisHan" target="_blank">GitHub</a></li>
-    </ul>
-  </nav>
-</header>
-
-    <main class="site-main posts-loop">
-    
-
-<article>
-
-  <h2 class="article-title ">Archives</h2>
-
-  <div class="archive">
-    
-      <div class="post archive">
-        <div class="archive-post">
-          <time datetime="2017-09-05T11:08:49.000Z">
-            <a href="/2017/09/05/理解Swift中struct和class在不同情况下性能的差异/">2017-09-05</a>
-          </time>
-          
-            <h3 class="archive-title"><a href="/2017/09/05/理解Swift中struct和class在不同情况下性能的差异/"><span>理解Swift中struct和class在不同情况下性能的差异</span></a></h3>
-          
+<body class="">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="masthead">
+    <a class="wordmark" href="/" aria-label="Harris Han 首页">Harris Han<span class="wordmark-mark">.</span></a>
+    <nav class="primary-nav" aria-label="主导航"><a href="/">首页</a><a class="is-current" aria-current="page" href="/archives/">文章</a><a href="/aboutme/">经历</a><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer">GitHub ↗</a></nav>
+  </header>
+  <main id="main" class="shell">
+    <section class="page-head">
+      <p class="eyebrow">Archive · 21 篇</p>
+      <h1>文章</h1>
+      <p class="page-dek">按工作经历分段，从最近往回排。每一段写的，基本就是那几年手上在解决的问题。</p>
+      <nav class="jump" aria-label="按经历跳转"><a href="#dcs">2024 — 至今 · DCS Card Centre</a><a href="#binanceus">2022 — 2024 · Binance.US</a><a href="#iqiyi">2021 · 爱奇艺</a><a href="#kidswant">2018 — 2021 · 孩子王</a><a href="#ngs">2016 — 2017 · NGS</a></nav>
+    </section>
+    <section class="era-group" id="dcs" aria-labelledby="h-dcs">
+      <header class="era-head">
+        <p class="era-years">2024 — 至今</p>
+        <h2 id="h-dcs">DCS Card Centre</h2>
+        <p class="era-role">Senior Engineer · Web3 App、智能合约与链上支付</p>
+      </header>
+      <div class="note-list">
+      <a class="note" href="/2026/09/04/java-tx-sender-nonce-gas/">
+        <time datetime="2026-09-04">2026.09.04</time>
+        <div>
+          <h3>Java 后端发链上交易：nonce、gas、卡单替换与结果未知</h3>
+          <p>后端发交易的难点在状态管理：并发 nonce、EIP-1559 定价、卡单替换，以及结果未知时绝不换 nonce 重发。</p>
+          <p class="note-meta"><span>Java</span><span>Web3</span><span>后端</span></p>
         </div>
-      </div>
-    
-      <div class="post archive">
-        <div class="archive-post">
-          <time datetime="2017-06-28T03:17:32.000Z">
-            <a href="/2017/06/28/如何自己实现值类型的Copy-On-Write/">2017-06-28</a>
-          </time>
-          
-            <h3 class="archive-title"><a href="/2017/06/28/如何自己实现值类型的Copy-On-Write/"><span>如何自己实现值类型的Copy-On-Write</span></a></h3>
-          
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2026/04/10/onchain-receipt-verification/">
+        <time datetime="2026-04-10">2026.04.10</time>
+        <div>
+          <h3>链上到账核验：事件日志里到底该信哪些字段</h3>
+          <p>到账核验该校验哪些字段：合约地址白名单、topic0 与 topics 数量、确认数和幂等键，防伪造代币与假到账。</p>
+          <p class="note-meta"><span>Web3</span><span>Java</span><span>安全</span></p>
         </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2025/10/17/eip7702-delegation/">
+        <time datetime="2025-10-17">2025.10.17</time>
+        <div>
+          <h3>EIP-7702 上线之后：EOA 临时委托合约代码能做什么</h3>
+          <p>Pectra 之后 EOA 可以委托合约代码。讲清 type 4 交易机制、批量调用与代付 gas，以及委托合约的安全边界。</p>
+          <p class="note-meta"><span>Web3</span><span>Solidity</span><span>EIP-7702</span><span>安全</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2025/05/23/erc3009-vs-permit2/">
+        <time datetime="2025-05-23">2025.05.23</time>
+        <div>
+          <h3>ERC-3009 transferWithAuthorization 与 Permit2 怎么选</h3>
+          <p>ERC-3009 和 Permit2 怎么选、随机 nonce 怎么生成，以及为什么要用 receiveWithAuthorization。</p>
+          <p class="note-meta"><span>Web3</span><span>Solidity</span><span>USDC</span><span>安全</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2024/11/15/eip712-permit2/">
+        <time datetime="2024-11-15">2024.11.15</time>
+        <div>
+          <h3>EIP-712 与 Permit2：用签名替代 approve 的支付授权</h3>
+          <p>从 EIP-712 结构化签名讲起，拆开 Permit2 的两种授权模式，以及 nonce、过期时间和接入时的坑。</p>
+          <p class="note-meta"><span>Web3</span><span>Solidity</span><span>Permit2</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
       </div>
-    
-    <nav class="pagination">
-  
-  
-</nav>
-  </div>
-
-</article>
-    </main>
-
-    <footer class="site-footer">
-  <p class="site-info">
-    Proudly powered by <a href="https://hexo.io/" target="_blank">Hexo</a> and
-    Theme by <a href="https://github.com/CodeDaraW/Hacker" target="_blank">Hacker</a>
-    </br>
-    
-    &copy; 2017 HarrisHan
-    
-  </p>
-</footer>
-    
-  </div>
-</div>
+    </section>
+    <section class="era-group" id="binanceus" aria-labelledby="h-binanceus">
+      <header class="era-head">
+        <p class="era-years">2022 — 2024</p>
+        <h2 id="h-binanceus">Binance.US</h2>
+        <p class="era-role">Senior iOS Engineer · DeFi、Apple Pay、Web3 钱包、SwiftUI</p>
+      </header>
+      <div class="note-list">
+      <a class="note" href="/2024/03/08/onchain-tx-status-tracking/">
+        <time datetime="2024-03-08">2024.03.08</time>
+        <div>
+          <h3>App 里的链上交易状态追踪：nonce、替换加速、确认数与重组</h3>
+          <p>钱包发出 EVM 交易后，如何管理 nonce、处理加速取消、判断确认与重组，并展示给用户。</p>
+          <p class="note-meta"><span>Web3</span><span>iOS</span><span>Ethereum</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2023/10/20/mobile-wallet-key-security/">
+        <time datetime="2023-10-20">2023.10.20</time>
+        <div>
+          <h3>移动端 Web3 钱包的密钥安全：从助记词到 Secure Enclave 包裹密钥</h3>
+          <p>iOS 自托管钱包怎么存私钥：BIP-39/32/44 派生、Keychain 访问控制和 Secure Enclave 包裹密钥方案。</p>
+          <p class="note-meta"><span>iOS</span><span>Web3</span><span>安全</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2023/04/14/ios-apple-pay-integration/">
+        <time datetime="2023-04-14">2023.04.14</time>
+        <div>
+          <h3>iOS 接入 Apple Pay：从 Merchant ID 到支付令牌落到后端</h3>
+          <p>iOS 接入 Apple Pay 的完整链路：证书配置、PassKit 流程、令牌原样传给后端，以及测试与审核经验。</p>
+          <p class="note-meta"><span>iOS</span><span>Apple Pay</span><span>支付</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2022/09/30/ios-cicd-github-actions/">
+        <time datetime="2022-09-30">2022.09.30</time>
+        <div>
+          <h3>用 GitHub Actions 重做 iOS CI/CD：缓存、签名与 TestFlight 自动上传</h3>
+          <p>把 iOS 构建迁到 GitHub Actions：runner 选择、SPM 缓存、证书密钥管理和 TestFlight 自动上传。</p>
+          <p class="note-meta"><span>iOS</span><span>CI/CD</span><span>GitHub Actions</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2022/04/22/swiftui-production-project-from-scratch/">
+        <time datetime="2022-04-22">2022.04.22</time>
+        <div>
+          <h3>SwiftUI 从零搭一个生产项目：iOS 15 基线下的状态管理、网络层与 UIKit 边界</h3>
+          <p>以 iOS 15 为基线从零起一个 SwiftUI 项目：单向数据流、async/await 网络层，以及哪些地方留给 UIKit。</p>
+          <p class="note-meta"><span>iOS</span><span>SwiftUI</span><span>Swift</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      </div>
+    </section>
+    <section class="era-group" id="iqiyi" aria-labelledby="h-iqiyi">
+      <header class="era-head">
+        <p class="era-years">2021</p>
+        <h2 id="h-iqiyi">爱奇艺</h2>
+        <p class="era-role">Senior iOS Engineer · 电商插件、新 App 从零搭建</p>
+      </header>
+      <div class="note-list">
+      <a class="note" href="/2021/11/19/new-ios-app-infrastructure-checklist/">
+        <time datetime="2021-11-19">2021.11.19</time>
+        <div>
+          <h3>从零启动一个新 App 的工程基建清单</h3>
+          <p>从零搭一个新 iOS App 时第一个月该先做的工程基建：项目结构、依赖管理选型、网络层、日志与崩溃收集、CI 与发版流程。</p>
+          <p class="note-meta"><span>iOS</span><span>Swift</span><span>CI/CD</span><span>工程化</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2021/07/16/ios-business-plugin-decoupling/">
+        <time datetime="2021-07-16">2021.07.16</time>
+        <div>
+          <h3>在超大 App 里做业务插件：电商模块的解耦方式</h3>
+          <p>在一个体量很大的主 App 里接入电商业务插件：协议注册、路由、启动期按需初始化、二进制化与编译提速的做法和踩过的坑。</p>
+          <p class="note-meta"><span>iOS</span><span>模块化</span><span>Objective-C</span><span>CocoaPods</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      </div>
+    </section>
+    <section class="era-group" id="kidswant" aria-labelledby="h-kidswant">
+      <header class="era-head">
+        <p class="era-years">2018 — 2021</p>
+        <h2 id="h-kidswant">孩子王</h2>
+        <p class="era-role">Senior iOS Engineer · IM SDK、群机器人、Flutter、移动端 CI/CD</p>
+      </header>
+      <div class="note-list">
+      <a class="note" href="/2021/03/26/flutter2-null-safety-migration/">
+        <time datetime="2021-03-26">2021.03.26</time>
+        <div>
+          <h3>Flutter 2 空安全迁移实录</h3>
+          <p>Flutter 2 发布后我们把基础库迁到空安全的过程：依赖升级顺序、dart migrate 的用法、late 与 ! 的取舍，以及混合模式下怎么跑。</p>
+          <p class="note-meta"><span>Flutter</span><span>Dart</span><span>空安全</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2020/09/10/flutter-add-to-app-ios/">
+        <time datetime="2020-09-10">2020.09.10</time>
+        <div>
+          <h3>Flutter add-to-app：在已有 iOS 工程里集成 Flutter 模块</h3>
+          <p>在存量 iOS 工程里接入 Flutter 模块的实践：引擎预热与复用、页面路由、Platform Channel 约定，以及包体积和编译时间的取舍。</p>
+          <p class="note-meta"><span>Flutter</span><span>iOS</span><span>Swift</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2019/12/06/im-group-bot-service-design/">
+        <time datetime="2019-12-06">2019.12.06</time>
+        <div>
+          <h3>群消息机器人服务的设计：接入、调度与发送限频</h3>
+          <p>把群机器人当成一个普通的后端系统来设计：统一消息接入、可靠的定时任务调度，以及按平台配额和用户体验来控制发送节奏。</p>
+          <p class="note-meta"><span>后端</span><span>架构</span><span>Redis</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2019/03/22/im-sdk-message-reliability/">
+        <time datetime="2019-03-22">2019.03.22</time>
+        <div>
+          <h3>自研 IM SDK 的消息可靠性：ID、ACK、重传与离线同步</h3>
+          <p>从客户端消息 ID、ACK 与重传、去重，到离线消息同步和本地存储顺序，拆解 IM 消息不丢不重不乱序是怎么做到的。</p>
+          <p class="note-meta"><span>iOS</span><span>IM</span><span>Objective-C</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2018/05/18/fastlane-jenkins-ios-cd/">
+        <time datetime="2018-05-18">2018.05.18</time>
+        <div>
+          <h3>用 Fastlane + Jenkins 给移动团队搭持续交付</h3>
+          <p>用 match 统一证书、用 lane 拆分多环境打包、用 Jenkins 串起分发，再定一套不会撞车的构建号规则。</p>
+          <p class="note-meta"><span>iOS</span><span>CI/CD</span><span>Fastlane</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      </div>
+    </section>
+    <section class="era-group" id="ngs" aria-labelledby="h-ngs">
+      <header class="era-head">
+        <p class="era-years">2016 — 2017</p>
+        <h2 id="h-ngs">NGS</h2>
+        <p class="era-role">iOS Engineer · Objective-C 到 Swift 的过渡</p>
+      </header>
+      <div class="note-list">
+      <a class="note" href="/2017/09/05/理解Swift中struct和class在不同情况下性能的差异/">
+        <time datetime="2017-09-05">2017.09.05</time>
+        <div>
+          <h3>理解 Swift 中 struct 和 class 在不同情况下性能的差异</h3>
+          <p>从内存分配、引用计数和方法派发三个维度，理解值类型与引用类型的真实成本。</p>
+          <p class="note-meta"><span>iOS</span><span>Swift</span><span>性能</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2017/06/28/如何自己实现值类型的Copy-On-Write/">
+        <time datetime="2017-06-28">2017.06.28</time>
+        <div>
+          <h3>如何自己实现值类型的 Copy-On-Write</h3>
+          <p>从一个具体实现出发，理解写时复制如何兼顾值语义和存储效率。</p>
+          <p class="note-meta"><span>iOS</span><span>Swift</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2017/03/15/objc-swift3-interop/">
+        <time datetime="2017-03-15">2017.03.15</time>
+        <div>
+          <h3>Objective-C 与 Swift 3 混编实践：从桥接头到命名迁移</h3>
+          <p>在 Objective-C 老项目里引入 Swift 3 的实践记录：桥接头、nullability、NS_SWIFT_NAME，以及 Swift 3 命名大迁移带来的坑。</p>
+          <p class="note-meta"><span>iOS</span><span>Swift</span><span>Objective-C</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2016/08/20/uitableview-self-sizing-height-cache/">
+        <time datetime="2016-08-20">2016.08.20</time>
+        <div>
+          <h3>UITableView 自适应高度：从手动计算到 Auto Layout 高度缓存</h3>
+          <p>从手动算高度到 iOS 8 的自适应 Cell，再到离屏模板 Cell 加高度缓存，记录缓存怎么失效、滚动卡顿怎么排查。</p>
+          <p class="note-meta"><span>iOS</span><span>UITableView</span><span>Auto Layout</span><span>性能</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      </div>
+    </section>
+  </main>
+  <footer class="site-foot">
+    <p class="site-foot-name">Harris Han</p>
+    <p class="site-foot-tag">iOS, smart contracts &amp; on-chain payments.</p>
+    <nav class="site-foot-links" aria-label="联系方式"><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer me">GitHub ↗</a><a href="mailto:harrishanhui@gmail.com">Email</a><a href="/atom.xml">RSS</a></nav>
+  </footer>
 </body>
 </html>

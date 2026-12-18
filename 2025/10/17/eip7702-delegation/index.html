@@ -1,0 +1,173 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>EIP-7702 上线之后：EOA 临时委托合约代码能做什么 — Harris Han</title>
+  <meta name="description" content="Pectra 之后 EOA 可以委托合约代码。讲清 type 4 交易机制、批量调用与代付 gas，以及委托合约的安全边界。">
+  <meta name="author" content="Harris Han">
+  <link rel="canonical" href="https://harrishan.github.io/2025/10/17/eip7702-delegation/">
+  <meta property="og:site_name" content="Harris Han">
+  <meta property="og:title" content="EIP-7702 上线之后：EOA 临时委托合约代码能做什么">
+  <meta property="og:description" content="Pectra 之后 EOA 可以委托合约代码。讲清 type 4 交易机制、批量调用与代付 gas，以及委托合约的安全边界。">
+  <meta property="og:url" content="https://harrishan.github.io/2025/10/17/eip7702-delegation/">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231d1d1b'/%3E%3Cpath d='M18 17v30M46 17v30M18 32h28' stroke='%23f2eee6' stroke-width='7'/%3E%3Ccircle cx='47' cy='17' r='6' fill='%23c84a32'/%3E%3C/svg%3E">
+  <link rel="alternate" type="application/atom+xml" title="Harris Han" href="/atom.xml">
+  <link rel="stylesheet" href="/css/style.css?v=20261218">
+  <meta property="og:type" content="article">
+  <meta property="article:published_time" content="2025-10-17">
+</head>
+<body class="post-page">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="masthead">
+    <a class="wordmark" href="/" aria-label="Harris Han 首页">Harris Han<span class="wordmark-mark">.</span></a>
+    <nav class="primary-nav" aria-label="主导航"><a href="/">首页</a><a class="is-current" aria-current="page" href="/archives/">文章</a><a href="/aboutme/">经历</a><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer">GitHub ↗</a></nav>
+  </header>
+  <main id="main" class="shell">
+    <article class="post">
+      <header class="post-head">
+        <p class="post-meta"><time datetime="2025-10-17">2025.10.17</time><span>·</span><a href="/archives/#dcs">DCS Card Centre 时期</a><span>·</span>约 14 分钟</p>
+        <h1>EIP-7702 上线之后：EOA 临时委托合约代码能做什么</h1>
+        <p class="post-dek">Pectra 之后 EOA 可以委托合约代码。讲清 type 4 交易机制、批量调用与代付 gas，以及委托合约的安全边界。</p>
+        <p class="post-tags"><a class="tag" href="/tags/#Web3">Web3</a><a class="tag" href="/tags/#Solidity">Solidity</a><a class="tag" href="/tags/#EIP-7702">EIP-7702</a><a class="tag" href="/tags/#安全">安全</a></p>
+      </header>
+      <div class="prose">
+<p>今年 5 月以太坊主网完成 Pectra 升级，EIP-7702 正式生效，随后各主流 L2 也陆续跟进。这几个月我一直在研究怎么把它用到支付流程里。最吸引人的两点是：普通 EOA 用户也能"一笔交易做多件事"，以及用户手里没有 ETH 也能完成链上操作。但真正动手写委托合约之后，我发现它的安全模型和普通合约差别很大，很多过去理所当然的假设都不成立了。这篇整理一下机制和我认为必须守住的几条边界。</p>
+
+<h2>机制：EOA 的代码指向一个合约</h2>
+<p>EIP-7702 引入了一种新的交易类型 <code>0x04</code>（set code transaction），在普通 EIP-1559 字段之外多了一个 <code>authorization_list</code>。列表里每一项是：</p>
+<pre class="code"><span class="code-lang">bash</span><code class="language-bash"><span class="tk-c"># 每个 authorization 元组</span>
+[chain_id, address, nonce, y_parity, r, s]
+
+<span class="tk-c"># 签名内容：MAGIC 0x05 拼上 RLP 编码</span>
+keccak256(<span class="tk-n">0x05</span> || rlp([chain_id, address, nonce]))
+</code></pre>
+<p>EOA 用自己的私钥签这个元组，表示"我同意把我的代码设置为指向 address 的合约"。交易执行时，客户端会在这个 EOA 的 code 位置写入一个 23 字节的委托标记：<code>0xef0100 ‖ address</code>。之后任何人调用这个 EOA，EVM 会加载 address 处的代码，但在 EOA 自己的上下文里执行：<code>address(this)</code> 是 EOA，storage 是 EOA 的，余额也是 EOA 的。</p>
+<p>几个细节值得记住：</p>
+<ul>
+<li>委托是<strong>持久的</strong>，不是只在这一笔交易里有效。要撤销，需要再签一个指向零地址的 authorization。</li>
+<li><code>chain_id</code> 填 0 表示所有链都有效。这很方便，但也意味着签名在所有 EVM 链上都可以被重放，除非你确实需要，否则应填具体链 ID。</li>
+<li>authorization 里的 nonce 是 EOA 的账户 nonce。如果交易发送者就是这个 EOA 本人，交易本身会先把 nonce 加一，所以 authorization 要用"当前 nonce + 1"。这是第一次自己拼交易时最常见的错误。</li>
+<li>交易的发起者不需要是 EOA 本人。任何账户都可以带着别人签好的 authorization 发 type 4 交易，并且自己付 gas。这就是代付的基础。</li>
+<li>私钥并没有失去控制权。EOA 仍然可以直接用私钥签普通交易，委托只是"多了一套代码"。</li>
+</ul>
+
+<h2>能做什么：批量调用和代付 gas</h2>
+<h3>批量调用</h3>
+<p>最直观的用法是 approve 加 swap、approve 加 pay 合成一笔。委托合约里写一个 execute 方法，EOA 给自己发交易（<code>to</code> 是自己的地址），在一个调用里依次执行多个子调用。因为子调用的 <code>msg.sender</code> 就是 EOA 本身，对代币合约来说和用户自己调用没有区别，原子性也有保证：任何一步失败整笔回滚。</p>
+<h3>代付 gas</h3>
+<p>更有价值的是代付。用户在链下签两样东西：一个 authorization（指向我们的委托合约），以及一份 EIP-712 的调用意图（要执行哪些调用、nonce、过期时间）。后端的 relayer 账户把它们一起打包成 type 4 交易发出去，gas 由 relayer 付。用户钱包里只有 USDC、一点 ETH 都没有，也能完成付款。和 ERC-4337 相比，这条路不需要 bundler 和 EntryPoint，账户地址也不变，用户原有的资产和授权都还在。</p>
+<p>代付不是白给的，relayer 的 gas 成本要有地方回收。常见做法是在批量调用的最后加一笔，把一小部分 USDC 转给 relayer 作为手续费，金额同样写在用户签名的调用列表里。还要注意一点：type 4 交易即使内部调用 revert，authorization 已经生效，gas 也照样扣 relayer 的。所以 relayer 发交易前一定要先模拟执行，模拟不过的请求直接拒绝，否则任何人都可以提交一堆必然失败的意图来消耗 relayer 的余额。</p>
+
+<h2>一个最小的委托合约</h2>
+<p>下面是我们原型里简化后的版本，只保留核心逻辑：</p>
+<pre class="code"><span class="code-lang">solidity</span><code class="language-solidity"><span class="tk-c">// SPDX-License-Identifier: MIT</span>
+<span class="tk-k">pragma</span> <span class="tk-k">solidity</span> ^<span class="tk-n">0.8</span>.<span class="tk-n">28</span>;
+
+import {<span class="tk-t">ECDSA</span>} from <span class="tk-s">"@openzeppelin/contracts/utils/cryptography/ECDSA.sol"</span>;
+
+<span class="tk-k">contract</span> <span class="tk-t">BatchExecutor</span> {
+    <span class="tk-k">struct</span> <span class="tk-t">Call</span> { <span class="tk-k">address</span> to; <span class="tk-k">uint256</span> value; <span class="tk-k">bytes</span> data; }
+
+    <span class="tk-c">// ERC-7201 命名空间存储，避免和以前/以后委托的其他合约撞槽</span>
+    <span class="tk-c">/// @custom:storage-location erc7201:example.batchexecutor</span>
+    <span class="tk-k">struct</span> <span class="tk-t">Layout</span> { <span class="tk-k">mapping</span>(<span class="tk-k">uint256</span> =&gt; <span class="tk-k">bool</span>) usedNonces; }
+
+    <span class="tk-c">// keccak256(abi.encode(uint256(keccak256("example.batchexecutor")) - 1)) &amp; ~bytes32(uint256(0xff))</span>
+    <span class="tk-c">// 可以用 cast index-erc7201 example.batchexecutor 算出来</span>
+    <span class="tk-k">bytes32</span> <span class="tk-k">private</span> <span class="tk-k">constant</span> <span class="tk-t">SLOT</span> = <span class="tk-n">0xb0671853cb87f48368f4c7f9ecb789abf6bc9d2ab0906fadd093a5d353a23400</span>;
+
+    <span class="tk-k">function</span> _layout() <span class="tk-k">private</span> <span class="tk-k">pure</span> <span class="tk-k">returns</span> (<span class="tk-t">Layout</span> <span class="tk-k">storage</span> l) {
+        <span class="tk-k">bytes32</span> s = <span class="tk-t">SLOT</span>;
+        assembly { l.slot := s }
+    }
+
+    <span class="tk-c">// 路径一：EOA 自己调用自己</span>
+    <span class="tk-k">function</span> execute(<span class="tk-t">Call</span>[] <span class="tk-k">calldata</span> calls) <span class="tk-k">external</span> <span class="tk-k">payable</span> {
+        <span class="tk-k">require</span>(<span class="tk-k">msg</span>.sender == <span class="tk-k">address</span>(<span class="tk-k">this</span>), <span class="tk-s">"only self"</span>);
+        _run(calls);
+    }
+
+    <span class="tk-c">// 路径二：relayer 代发，靠 EOA 的签名授权</span>
+    <span class="tk-k">function</span> executeWithSig(
+        <span class="tk-t">Call</span>[] <span class="tk-k">calldata</span> calls,
+        <span class="tk-k">uint256</span> nonce,
+        <span class="tk-k">uint256</span> deadline,
+        <span class="tk-k">bytes</span> <span class="tk-k">calldata</span> signature
+    ) <span class="tk-k">external</span> {
+        <span class="tk-k">require</span>(<span class="tk-k">block</span>.timestamp &lt;= deadline, <span class="tk-s">"expired"</span>);
+        <span class="tk-t">Layout</span> <span class="tk-k">storage</span> l = _layout();
+        <span class="tk-k">require</span>(!l.usedNonces[nonce], <span class="tk-s">"nonce used"</span>);
+        l.usedNonces[nonce] = true;
+
+        <span class="tk-k">bytes32</span> digest = _hashCalls(calls, nonce, deadline); <span class="tk-c">// EIP-712，domain 含 chainId 和 address(this)</span>
+        <span class="tk-k">require</span>(<span class="tk-t">ECDSA</span>.recover(digest, signature) == <span class="tk-k">address</span>(<span class="tk-k">this</span>), <span class="tk-s">"bad sig"</span>);
+        _run(calls);
+    }
+
+    <span class="tk-k">function</span> _run(<span class="tk-t">Call</span>[] <span class="tk-k">calldata</span> calls) <span class="tk-k">private</span> {
+        <span class="tk-k">for</span> (<span class="tk-k">uint256</span> i = <span class="tk-n">0</span>; i &lt; calls.length; i++) {
+            (<span class="tk-k">bool</span> ok, <span class="tk-k">bytes</span> <span class="tk-k">memory</span> ret) = calls[i].to.call{value: calls[i].value}(calls[i].data);
+            <span class="tk-k">if</span> (!ok) assembly { <span class="tk-k">revert</span>(add(ret, <span class="tk-n">32</span>), mload(ret)) }
+        }
+    }
+
+    <span class="tk-k">function</span> _hashCalls(<span class="tk-t">Call</span>[] <span class="tk-k">calldata</span>, <span class="tk-k">uint256</span>, <span class="tk-k">uint256</span>) <span class="tk-k">private</span> <span class="tk-k">view</span> <span class="tk-k">returns</span> (<span class="tk-k">bytes32</span>) {
+        <span class="tk-c">// 省略：按 EIP-712 规则编码 Call[]，domain 的 verifyingContract 用 address(this)</span>
+    }
+
+    receive() <span class="tk-k">external</span> <span class="tk-k">payable</span> {}
+}
+</code></pre>
+<p>注意 <code>ECDSA.recover(...) == address(this)</code> 这一行：在委托上下文里 <code>address(this)</code> 就是 EOA 地址，所以"签名者是账户本人"可以这样判断。这是 7702 合约特有的写法。</p>
+<p>客户端侧，viem 已经支持签 authorization 和发 type 4 交易：</p>
+<pre class="code"><span class="code-lang">typescript</span><code class="language-typescript"><span class="tk-k">import</span> { createWalletClient, http, encodeFunctionData } <span class="tk-k">from</span> <span class="tk-s">"viem"</span>;
+<span class="tk-k">import</span> { privateKeyToAccount } <span class="tk-k">from</span> <span class="tk-s">"viem/accounts"</span>;
+
+<span class="tk-c">// 测试用占位私钥，切勿使用真实私钥</span>
+<span class="tk-k">const</span> eoa = privateKeyToAccount(<span class="tk-s">"0x0000000000000000000000000000000000000000000000000000000000000001"</span>);
+<span class="tk-k">const</span> client = createWalletClient({ account: eoa, chain, transport: http(rpcUrl) });
+
+<span class="tk-c">// EOA 自己发交易时用 executor: 'self'，viem 会自动处理 nonce + 1</span>
+<span class="tk-k">const</span> authorization = <span class="tk-k">await</span> client.signAuthorization({
+  contractAddress: <span class="tk-t">BATCH_EXECUTOR</span>,
+  executor: <span class="tk-s">"self"</span>,
+});
+
+<span class="tk-k">const</span> hash = <span class="tk-k">await</span> client.sendTransaction({
+  authorizationList: [authorization],
+  to: eoa.address,
+  data: encodeFunctionData({ abi, functionName: <span class="tk-s">"execute"</span>, args: [calls] }),
+});
+</code></pre>
+
+<h2>安全边界</h2>
+<p>这部分是我认为最重要的。一个 EOA 委托给你的合约，等于把账户里所有资产的控制权交给了这段代码。写委托合约要按"钱包内核"的标准来对待。</p>
+<h3>1. 每个对外函数都必须鉴权</h3>
+<p>普通合约里一个没加权限的函数，最坏是被人乱调；委托合约里一个没加权限的 <code>execute</code>，等于任何人都能以用户的身份转走全部资产。所有能触发外部调用的入口，要么限制 <code>msg.sender == address(this)</code>，要么校验账户本人的签名，没有第三种。</p>
+<h3>2. 没有构造函数，初始化可能被抢跑</h3>
+<p>委托不会执行 constructor。如果合约需要初始化（比如设置一个 owner 或者 guardian），初始化函数只能事后调用。authorization 一旦上链、初始化交易还没执行，攻击者就可能抢先调用 initialize 把自己设成 owner。把委托和初始化放进同一笔 type 4 交易也不够：authorization 是独立签名的，交易进了 mempool，别人可以把这个 authorization 抄出来，塞进自己构造的 type 4 交易，带上自己的初始化 calldata 抢先发出。所以初始化函数本身必须校验 EOA 的签名，或者要求 <code>msg.sender == address(this)</code>。更好的办法是像上面那样设计成无需初始化。</p>
+<h3>3. 存储是 EOA 的，而且会残留</h3>
+<p>用户今天委托给 A 合约，明天换成 B 合约，A 写下的 storage 还在。如果 B 用了同样的槽位，就会读到 A 留下的脏数据。所以委托合约应该使用 ERC-7201 命名空间存储，而不是从 slot 0 开始顺序排布。同样的理由，不要假设 storage 初始全为零。</p>
+<h3>4. 签名必须绑定链和账户</h3>
+<p>EIP-712 的 domain 里要有 chainId，verifyingContract 用 <code>address(this)</code>（也就是 EOA 地址）。否则同一份调用签名可以在其他链、或者在委托了同一合约的其他账户上重放。nonce 和 deadline 一个都不能少。</p>
+<h3>5. 旧的防御假设失效了</h3>
+<p>很多合约用 <code>require(tx.origin == msg.sender)</code> 判断调用者是 EOA，以此防闪电贷或合约调用。7702 之后，一个 EOA 给自己发交易、由委托代码去调用别的合约时，被调用方看到的 <code>msg.sender</code> 和 <code>tx.origin</code> 仍然相等，这个条件依然成立，但调用方实际上已经在执行任意合约逻辑了，可以在一笔交易里借款、操作、还款。<code>extcodesize == 0</code> 判断"是不是 EOA"也不再可靠，被委托的 EOA 代码长度是 23。依赖这些检查的老合约需要重新评估。</p>
+<h3>6. 有了代码，收款行为也变了</h3>
+<p>这一条是我在测试网上实际撞到的。EOA 一旦有了委托代码，别人往这个地址转 ETH 时会执行委托合约的代码：合约里没有 <code>receive</code> 或 <code>fallback</code>，普通的 ETH 转账就会直接 revert，所以上面的合约专门留了一个空的 <code>receive</code>。NFT 也一样，<code>safeTransferFrom</code> 会因为目标地址有代码而去调用 <code>onERC721Received</code>，委托合约没实现就收不到。委托合约要把 ERC-721、ERC-1155 的接收回调都补上，否则用户会发现"委托之后收不了东西"。</p>
+<h3>7. 不要让用户随便委托</h3>
+<p>从钱包侧看，"签一个 authorization"的风险等同于交出私钥。主流钱包目前普遍不允许 dApp 让用户委托到任意合约，而是只委托给钱包自己审计过的实现，dApp 通过 ERC-5792 的 <code>wallet_sendCalls</code> 之类的接口请求批量调用。所以在面向普通用户的产品里，让用户签我们自己的 authorization 并不现实，更适合的场景是我们自己托管或生成的账户。</p>
+
+<h2>小结</h2>
+<p>EIP-7702 让 EOA 第一次拥有了"可编程"的能力，批量调用和代付 gas 都可以在不换地址的前提下实现，比 4337 轻得多。但它的代价是：委托合约就是用户的钱包内核，任何一个鉴权漏洞都是全部资产级别的风险。我自己的原则是入口只有"本人调用"和"本人签名"两种，存储全部命名空间化，签名带齐 chainId、nonce 和 deadline，合约尽量无状态、无需初始化，上线前单独做一次审计。</p>
+      </div>
+    </article>
+    <nav class="pager" aria-label="上一篇 / 下一篇"><a class="pager-prev" href="/2025/05/23/erc3009-vs-permit2/"><span>← 更早</span>ERC-3009 transferWithAuthorization 与 Permit2 怎么选</a><a class="pager-next" href="/2026/04/10/onchain-receipt-verification/"><span>更新 →</span>链上到账核验：事件日志里到底该信哪些字段</a></nav>
+  </main>
+  <footer class="site-foot">
+    <p class="site-foot-name">Harris Han</p>
+    <p class="site-foot-tag">iOS, smart contracts &amp; on-chain payments.</p>
+    <nav class="site-foot-links" aria-label="联系方式"><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer me">GitHub ↗</a><a href="mailto:harrishanhui@gmail.com">Email</a><a href="/atom.xml">RSS</a></nav>
+  </footer>
+</body>
+</html>

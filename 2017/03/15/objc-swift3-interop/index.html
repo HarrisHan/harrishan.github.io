@@ -1,0 +1,152 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Objective-C 与 Swift 3 混编实践：从桥接头到命名迁移 — Harris Han</title>
+  <meta name="description" content="在 Objective-C 老项目里引入 Swift 3 的实践记录：桥接头、nullability、NS_SWIFT_NAME，以及 Swift 3 命名大迁移带来的坑。">
+  <meta name="author" content="Harris Han">
+  <link rel="canonical" href="https://harrishan.github.io/2017/03/15/objc-swift3-interop/">
+  <meta property="og:site_name" content="Harris Han">
+  <meta property="og:title" content="Objective-C 与 Swift 3 混编实践：从桥接头到命名迁移">
+  <meta property="og:description" content="在 Objective-C 老项目里引入 Swift 3 的实践记录：桥接头、nullability、NS_SWIFT_NAME，以及 Swift 3 命名大迁移带来的坑。">
+  <meta property="og:url" content="https://harrishan.github.io/2017/03/15/objc-swift3-interop/">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231d1d1b'/%3E%3Cpath d='M18 17v30M46 17v30M18 32h28' stroke='%23f2eee6' stroke-width='7'/%3E%3Ccircle cx='47' cy='17' r='6' fill='%23c84a32'/%3E%3C/svg%3E">
+  <link rel="alternate" type="application/atom+xml" title="Harris Han" href="/atom.xml">
+  <link rel="stylesheet" href="/css/style.css?v=20261218">
+  <meta property="og:type" content="article">
+  <meta property="article:published_time" content="2017-03-15">
+</head>
+<body class="post-page">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="masthead">
+    <a class="wordmark" href="/" aria-label="Harris Han 首页">Harris Han<span class="wordmark-mark">.</span></a>
+    <nav class="primary-nav" aria-label="主导航"><a href="/">首页</a><a class="is-current" aria-current="page" href="/archives/">文章</a><a href="/aboutme/">经历</a><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer">GitHub ↗</a></nav>
+  </header>
+  <main id="main" class="shell">
+    <article class="post">
+      <header class="post-head">
+        <p class="post-meta"><time datetime="2017-03-15">2017.03.15</time><span>·</span><a href="/archives/#ngs">NGS 时期</a><span>·</span>约 14 分钟</p>
+        <h1>Objective-C 与 Swift 3 混编实践：从桥接头到命名迁移</h1>
+        <p class="post-dek">在 Objective-C 老项目里引入 Swift 3 的实践记录：桥接头、nullability、NS_SWIFT_NAME，以及 Swift 3 命名大迁移带来的坑。</p>
+        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#Swift">Swift</a><a class="tag" href="/tags/#Objective-C">Objective-C</a></p>
+      </header>
+      <div class="prose">
+<p>去年下半年我们决定在一个以 Objective-C 为主的老项目里正式铺开 Swift（之前只有一个用 Swift 2.2 试水的小模块）。时间点比较尴尬：Swift 3 刚随 Xcode 8 发布，语法和 API 命名改动非常大，网上大量 Swift 2 的资料都已经不适用。几个月下来，新模块基本用 Swift 写，老代码保持 Objective-C，两边互相调用。这篇记录一下混编过程中真正有用的经验，当前环境是 Xcode 8.2.1、Swift 3.0.2。</p>
+
+<h2>两个方向的桥接是怎么工作的</h2>
+<p>混编分两个方向，机制完全不一样：</p>
+<ul>
+<li><strong>Swift 调 Objective-C</strong>：通过 Bridging Header（一般叫 <code>项目名-Bridging-Header.h</code>）。在这个头文件里 import 的 Objective-C 头文件，会由 Swift 编译器内置的 Clang 解析，再把声明"翻译"成 Swift 接口。我们看到的 Swift 版 API，就是这个翻译过程的产物。</li>
+<li><strong>Objective-C 调 Swift</strong>：编译器自动生成 <code>模块名-Swift.h</code>，里面是所有能暴露给 Objective-C 的 Swift 声明。在 .m 里 <code>#import "模块名-Swift.h"</code> 即可使用。</li>
+</ul>
+<p>能暴露给 Objective-C 的 Swift 代码有限制：必须是继承自 NSObject 的类、协议需要 <code>@objc</code>、枚举要 <code>@objc</code> 且原始值是 Int。struct、带关联值的 enum、泛型类、元组、Swift 原生的可选值类型（比如 <code>Int?</code>）都过不去。所以我们在设计新模块时，对外接口一律用 NSObject 子类包一层，内部实现随便用 Swift 特性。</p>
+
+<h2>第一个坑：头文件循环引用</h2>
+<p>最先遇到的问题是：Objective-C 的 .h 里想引用一个 Swift 类，于是在 .h 里 import 了 <code>-Swift.h</code>，结果编译报一堆找不到类型的错误。原因是 <code>-Swift.h</code> 本身依赖 Bridging Header 里的 Objective-C 类型，而这个 .h 又在 Bridging Header 里，形成了循环。</p>
+<p>规则很简单：<strong>只在 .m 里 import -Swift.h，.h 里用前向声明</strong>。</p>
+<pre class="code"><span class="code-lang">objc</span><code class="language-objc"><span class="tk-c">// OrderViewController.h</span>
+<span class="tk-k">#import</span> &lt;<span class="tk-t">UIKit</span>/<span class="tk-t">UIKit</span>.h&gt;
+
+<span class="tk-k">@class</span> <span class="tk-t">PriceFormatter</span>;   <span class="tk-c">// Swift 类，只做前向声明</span>
+
+<span class="tk-k">@interface</span> <span class="tk-t">OrderViewController</span> : <span class="tk-t">UIViewController</span>
+<span class="tk-k">@property</span> (<span class="tk-k">nonatomic</span>, <span class="tk-k">strong</span>) <span class="tk-t">PriceFormatter</span> *formatter;
+<span class="tk-k">@end</span>
+
+<span class="tk-c">// OrderViewController.m</span>
+<span class="tk-k">#import</span> <span class="tk-s">"OrderViewController.h"</span>
+<span class="tk-k">#import</span> <span class="tk-s">"MyApp-Swift.h"</span>  <span class="tk-c">// 只在实现文件里引入</span>
+</code></pre>
+<p>另外，Swift 类在 Objective-C 里的名字默认就是 Swift 里的类名（不带模块前缀），如果和老代码里的类重名，可以用 <code>@objc(XXPriceFormatter)</code> 给它在 Objective-C 那边换个名字。</p>
+
+<h2>nullability：不标注就是隐式解包</h2>
+<p>没有 nullability 标注的 Objective-C 指针，导入 Swift 后会变成隐式解包可选值 <code>String!</code>。这类值用起来像非可选，一旦真是 nil 就直接崩溃，而且编译器不会给任何提示。混编初期我们就踩过这个坑：一个老接口在某些情况下返回 nil，Swift 侧当成非可选直接用了。</p>
+<p>所以引入 Swift 之后，第一件事是给要被 Swift 调用的头文件补标注。最省事的方式是用 <code>NS_ASSUME_NONNULL_BEGIN/END</code> 包住整个头文件，默认都是 nonnull，再把确实可能为 nil 的单独标成 nullable：</p>
+<pre class="code"><span class="code-lang">objc</span><code class="language-objc"><span class="tk-k">NS_ASSUME_NONNULL_BEGIN</span>
+
+<span class="tk-k">@interface</span> <span class="tk-t">UserService</span> : <span class="tk-t">NSObject</span>
+
+<span class="tk-k">@property</span> (<span class="tk-k">nonatomic</span>, <span class="tk-k">copy</span>, <span class="tk-k">readonly</span>, <span class="tk-k">nullable</span>) <span class="tk-t">NSString</span> *currentUserID;
+
+- (<span class="tk-k">nullable</span> <span class="tk-t">User</span> *)cachedUserWithID:(<span class="tk-t">NSString</span> *)userID;
+
+- (<span class="tk-k">void</span>)fetchUsersWithIDs:(<span class="tk-t">NSArray</span>&lt;<span class="tk-t">NSString</span> *&gt; *)userIDs
+               completion:(<span class="tk-k">void</span> (^)(<span class="tk-t">NSArray</span>&lt;<span class="tk-t">User</span> *&gt; *_Nullable users,
+                                    <span class="tk-t">NSError</span> *_Nullable error))completion;
+
++ (<span class="tk-k">instancetype</span>)serviceWithBaseURL:(<span class="tk-t">NSURL</span> *)baseURL <span class="tk-k">NS_SWIFT_NAME</span>(init(baseURL:));
+
+<span class="tk-k">@end</span>
+
+<span class="tk-k">NS_ASSUME_NONNULL_END</span>
+</code></pre>
+<p>几点经验：</p>
+<ul>
+<li>标注是"承诺"，不是检查。标了 nonnull 却返回 nil，Swift 侧照样会出问题，而且更难查。所以标之前要真的读一遍实现，不确定的宁可标 nullable。</li>
+<li>Block 参数里的指针、二级指针（<code>NSError **</code>）也要处理。<code>NSError **</code> 在 ASSUME_NONNULL 区域内会被自动推断为 <code>NSError * _Nullable * _Nullable</code>，不用手写。</li>
+<li>配合轻量泛型 <code>NSArray&lt;NSString *&gt;</code>，Swift 那边拿到的就是 <code>[String]</code> 而不是 <code>[Any]</code>，能省掉大量强转。</li>
+<li>留意 Clang 的 nullability-completeness 警告：一个头文件里只要标了一处，其余没标的指针都会被提示，顺着警告补全即可。</li>
+</ul>
+
+<h2>NS_SWIFT_NAME：让老 API 在 Swift 里像 Swift</h2>
+<p>上面代码最后一行用了 <code>NS_SWIFT_NAME</code>，它可以指定一个声明在 Swift 里的名字。类工厂方法默认会被翻译成便利构造器，但规则依赖命名模式，很多老代码命名不规范，翻译出来的结果很别扭，这时候手动指定最直接。</p>
+<p>Swift 3 还支持用它把全局 C 函数和常量"挂"到某个类型上（SE-0044 Import as Member）。我们有一批老的工具函数和字符串常量，用这种方式导入后，Swift 侧的调用就自然多了：</p>
+<pre class="code"><span class="code-lang">objc</span><code class="language-objc"><span class="tk-k">typedef</span> <span class="tk-t">NSString</span> *<span class="tk-t">AnalyticsEventName</span> <span class="tk-t">NS_EXTENSIBLE_STRING_ENUM</span>;
+
+<span class="tk-t">FOUNDATION_EXPORT</span> <span class="tk-t">AnalyticsEventName</span> <span class="tk-k">const</span> <span class="tk-t">AnalyticsEventNamePageView</span>;
+<span class="tk-t">FOUNDATION_EXPORT</span> <span class="tk-t">AnalyticsEventName</span> <span class="tk-k">const</span> <span class="tk-t">AnalyticsEventNameAddToCart</span>;
+
+<span class="tk-t">CGFloat</span> <span class="tk-t">XXScaledFontSize</span>(<span class="tk-t">CGFloat</span> size) <span class="tk-k">NS_SWIFT_NAME</span>(<span class="tk-t">UIFont</span>.scaledSize(_:));
+</code></pre>
+<p>其中 <code>NS_EXTENSIBLE_STRING_ENUM</code> 是 Xcode 8 带来的，会把一组字符串常量导入成一个 Swift struct，Swift 里就能写 <code>.pageView</code>，并且有类型约束，不会把任意字符串传进去。全局函数要挂的目标类型必须是 Clang 能看到的 C 或 Objective-C 类型，Swift 里声明的类型不行，所以这里挂在 <code>UIFont</code> 上，Swift 里写 <code>UIFont.scaledSize(14)</code>。</p>
+<p>还有一个 <code>NS_REFINED_FOR_SWIFT</code> 也很好用：它会让 Swift 侧看到的方法名前面加两个下划线，然后我们在 Swift extension 里写一个更"Swift"的包装，比如把返回 NSNumber 的接口包成返回 <code>Int?</code>，Objective-C 的调用方完全不受影响。</p>
+
+<h2>Swift 3 命名大迁移</h2>
+<p>混编里最大的工作量其实来自 Swift 3 本身。SE-0005 的"省略冗余词"规则改变了所有 Objective-C API 导入 Swift 时的名字，Cocoa 的 API 和我们自己的 Objective-C 代码一视同仁。比如我们自己的 <code>- (void)removeItemAtIndex:(NSInteger)index</code>，在 Swift 3 里变成了 <code>removeItem(at:)</code>；我们 UIColor 分类里的 <code>+ (UIColor *)colorWithHexString:</code> 依旧按工厂方法规则导入成构造器 <code>UIColor(hexString:)</code>，这条 Swift 2 就有，但和新规则叠在一起，很多调用点都得重新找。</p>
+<p>迁移中遇到的主要坑：</p>
+<ul>
+<li><strong>同一个方法在 Swift 2 和 Swift 3 里名字不同</strong>。那个 Swift 2.2 试水模块迁移时，Xcode 8 的迁移工具会改掉 Cocoa 的调用，但对我们自己 Objective-C 方法的改名经常改不全，需要逐个编译修。对关键的公共 API，我干脆都加了 NS_SWIFT_NAME 把名字固定住，不依赖自动推断，以后再变规则也不怕。</li>
+<li><strong>id 变成了 Any</strong>（SE-0116）。Swift 2 里 <code>id</code> 导入为 <code>AnyObject</code>，Swift 3 变成 <code>Any</code>。<code>NSDictionary</code> 没加泛型的，到 Swift 里就是 <code>[AnyHashable: Any]</code>，之前对 AnyObject 做的动态调用都要改成显式 as? 转换。好处是 Swift 的 struct、enum 也能塞进 Objective-C 的容器里了（会被包成一个不透明对象），但 Objective-C 那边拿到它基本做不了什么，别依赖这个。</li>
+<li><strong>枚举 case 改小写</strong>（SE-0006）。<code>NS_ENUM</code> 导入后 case 变成 lowerCamelCase，<code>UITableViewCellStyleDefault</code> 变成 <code>.default</code>，我们自己的 <code>OrderStatusPaid</code> 变成 <code>.paid</code>。switch 写法全部要改。</li>
+<li><strong>闭包默认 non-escaping</strong>（SE-0103）。Swift 里声明给 Objective-C 用的回调参数，如果闭包会被保存或异步调用，必须显式写 <code>@escaping</code>，否则编译不过。反过来，Objective-C 的 block 参数导入 Swift 默认就是 escaping，除非标了 <code>NS_NOESCAPE</code>。</li>
+<li><strong>GCD 变成了 Swift 风格的 API</strong>。<code>dispatch_async(dispatch_get_main_queue(), ...)</code> 在 Swift 3 里是 <code>DispatchQueue.main.async { }</code>，<code>dispatch_once</code> 直接没了，用 static let 或者全局 lazy 变量代替。</li>
+</ul>
+<p>Swift 这边暴露给 Objective-C 的方法也要看一眼生成的 <code>-Swift.h</code>，Swift 3 的参数标签规则会影响 Objective-C 侧的 selector。比如 <code>fetchOrders(with:completion:)</code> 默认生成的 selector 是 <code>fetchOrdersWith:completion:</code>，读起来很别扭，可以用 <code>@objc(fetchOrdersWithStatus:completion:)</code> 显式指定（<code>OrderStatus</code> 是 <code>@objc</code> 的 Int 枚举，<code>Order</code> 是 NSObject 子类，否则这个方法根本暴露不过去）：</p>
+<pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">final</span> <span class="tk-k">class</span> <span class="tk-t">OrderRepository</span>: <span class="tk-t">NSObject</span> {
+
+    <span class="tk-k">@objc</span>(fetchOrdersWithStatus:completion:)
+    <span class="tk-k">func</span> fetchOrders(with status: <span class="tk-t">OrderStatus</span>,
+                     completion: <span class="tk-k">@escaping</span> ([<span class="tk-t">Order</span>]?, <span class="tk-t">Error</span>?) -&gt; <span class="tk-t">Void</span>) {
+        <span class="tk-t">DispatchQueue</span>.global().<span class="tk-k">async</span> {
+            <span class="tk-k">let</span> orders = <span class="tk-k">self</span>.loadFromDisk(status: status)
+            <span class="tk-t">DispatchQueue</span>.main.<span class="tk-k">async</span> {
+                completion(orders, <span class="tk-k">nil</span>)
+            }
+        }
+    }
+
+    <span class="tk-c">// 只在 Swift 内部用，不需要暴露</span>
+    <span class="tk-k">fileprivate</span> <span class="tk-k">func</span> loadFromDisk(status: <span class="tk-t">OrderStatus</span>) -&gt; [<span class="tk-t">Order</span>] {
+        <span class="tk-k">return</span> []
+    }
+}
+</code></pre>
+<p>顺带一提，Swift 3 里 <code>private</code> 变成了真正的作用域私有，原来"文件内可见"的语义改叫 <code>fileprivate</code>（SE-0025），迁移工具会把旧代码里的 private 全部替换成 fileprivate，事后可以按需收紧。</p>
+
+<h2>编译速度和工程配置</h2>
+<p>混编之后编译时间明显变长，主要因为 Bridging Header 里 import 的东西每次都要被 Swift 编译器解析，任何一个被引入的 .h 改动都会让所有 Swift 文件重新编译。我们做的事情是：Bridging Header 只引入 Swift 真正需要的头文件，不要图省事把 PrefixHeader 或一个"大而全"的头文件塞进去。另外 Swift 的类型推断在复杂表达式上很慢，可以在 Other Swift Flags 里加 <code>-Xfrontend -debug-time-function-bodies</code>，找出编译耗时最长的函数，把长链式表达式拆开、补上类型标注。</p>
+
+<h2>小结</h2>
+<p>混编本身不难，难的是两种语言的"边界"要设计好：对外接口保守地用 Objective-C 能理解的类型，Objective-C 头文件把 nullability 和泛型标注补齐，名字不满意就用 NS_SWIFT_NAME 和 @objc(...) 自己定。Swift 3 的命名迁移是一次性的痛，熬过去之后两边的代码都会比以前更干净。下一步我们打算把更多底层模块往 Swift 迁，到时候再写写纯 Swift 模块的组织方式。</p>
+      </div>
+    </article>
+    <nav class="pager" aria-label="上一篇 / 下一篇"><a class="pager-prev" href="/2016/08/20/uitableview-self-sizing-height-cache/"><span>← 更早</span>UITableView 自适应高度：从手动计算到 Auto Layout 高度缓存</a><a class="pager-next" href="/2017/06/28/如何自己实现值类型的Copy-On-Write/"><span>更新 →</span>如何自己实现值类型的 Copy-On-Write</a></nav>
+  </main>
+  <footer class="site-foot">
+    <p class="site-foot-name">Harris Han</p>
+    <p class="site-foot-tag">iOS, smart contracts &amp; on-chain payments.</p>
+    <nav class="site-foot-links" aria-label="联系方式"><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer me">GitHub ↗</a><a href="mailto:harrishanhui@gmail.com">Email</a><a href="/atom.xml">RSS</a></nav>
+  </footer>
+</body>
+</html>

@@ -1,0 +1,132 @@
+<!--
+{"title": "用 GitHub Actions 重做 iOS CI/CD：缓存、签名与 TestFlight 自动上传", "date": "2022-09-30", "slug": "ios-cicd-github-actions", "tags": ["iOS", "CI/CD", "GitHub Actions"], "summary": "把 iOS 构建迁到 GitHub Actions：runner 选择、SPM 缓存、证书密钥管理和 TestFlight 自动上传。"}
+-->
+<p>我们团队之前的 iOS 构建跑在一台放在办公室角落的 Mac mini 上，装着自托管的 CI，平时没人管，一出问题就是证书过期、磁盘满了、Xcode 版本被谁手动升了。这两个月我把整条流水线迁到了 GitHub Actions 的托管 macOS runner 上，代码本来就在 GitHub，PR 检查、合并后打包、传 TestFlight 全在一个地方完成。这篇把关键的几块拆开讲。</p>
+
+<h2>runner 的选择和成本</h2>
+<p>GitHub 托管的 macOS runner 目前可用 <code>macos-11</code> 和 <code>macos-12</code>，我们选了 <code>macos-12</code>，镜像里预装了多个 Xcode 版本。有两点要提前知道：</p>
+<ul>
+<li><strong>macOS 分钟数贵。</strong>私有仓库里 macOS runner 的分钟按 10 倍计费，同样一次构建，费用是 Linux 的十倍。所以能放在 Linux 上的活（比如 SwiftLint、脚本检查、文档生成）不要放 macOS。</li>
+<li><strong>Xcode 版本要显式钉死。</strong>镜像会随时间更新默认 Xcode，不钉版本的话某天构建突然换了编译器，出了问题很难查。我们在第一步就用 <code>xcode-select</code> 切到指定版本，升级 Xcode 走单独的 PR。</li>
+</ul>
+<p>另外一定要加 <code>concurrency</code>：同一个 PR 连推三次，只保留最新一次构建，前面的自动取消，这一条就省掉了大量浪费的分钟数。</p>
+
+<h2>PR 检查的工作流</h2>
+<pre><code class="language-yaml">name: ios-pr
+on:
+  pull_request:
+    branches: [ main ]
+
+concurrency:
+  group: ios-pr-${{ github.head_ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    runs-on: macos-12
+    timeout-minutes: 45
+    steps:
+      - uses: actions/checkout@v3
+
+      - name: Select Xcode
+        run: sudo xcode-select -s /Applications/Xcode_13.4.1.app
+
+      - name: Cache SPM
+        uses: actions/cache@v3
+        with:
+          path: SourcePackages
+          key: spm-${{ runner.os }}-${{ hashFiles('**/Package.resolved') }}
+          restore-keys: spm-${{ runner.os }}-
+
+      - name: Build and test
+        run: |
+          set -o pipefail
+          xcodebuild test \
+            -project App.xcodeproj \
+            -scheme App \
+            -destination 'platform=iOS Simulator,name=iPhone 13' \
+            -clonedSourcePackagesDirPath SourcePackages \
+            CODE_SIGNING_ALLOWED=NO \
+            | xcpretty</code></pre>
+<p>说明几个细节：<code>set -o pipefail</code> 必须加，否则 xcodebuild 失败了但 xcpretty 返回 0，CI 会显示绿色；<code>CODE_SIGNING_ALLOWED=NO</code> 让模拟器测试完全不碰证书，PR 检查因此不需要任何密钥，fork 来的 PR 也能安全地跑。<code>timeout-minutes</code> 防止模拟器卡死时把 6 小时的默认超时跑满。</p>
+
+<h2>缓存：SPM 有效，DerivedData 要慎重</h2>
+<p>SPM 依赖的拉取和解析在我们项目里要两三分钟，用 <code>-clonedSourcePackagesDirPath</code> 把依赖放到工作目录下的固定路径，再用 <code>Package.resolved</code> 的哈希做缓存 key，命中之后这一步基本归零。依赖一变 key 就变，不会用到过期的包。</p>
+<p>DerivedData 我试过缓存，结论是收益不稳定。Xcode 的增量编译很大程度依赖文件修改时间，而 <code>actions/checkout</code> 每次检出的文件时间戳都是新的，导致缓存回来的中间产物大部分被判定为过期，反而多花了上传下载缓存的时间。缓存体积也大，很快就顶到了仓库的缓存配额。最后我只保留了 SPM 缓存，DerivedData 不缓存。如果你的项目依赖多是预编译的 xcframework，收益会更明显一些，可以自己测一下再决定。</p>
+
+<h2>签名与密钥管理</h2>
+<p>这是迁移里最需要小心的部分。原则是：<strong>证书和描述文件只存在 GitHub 的加密 Secrets 里，只在需要签名的 job 中解出来，用一个临时 keychain，job 结束就删。</strong></p>
+<p>准备工作：把分发证书导出成 p12，描述文件（.mobileprovision）和 App Store Connect API 密钥（.p8）一起 base64 编码，存成仓库 Secrets。然后在发布工作流里：</p>
+<pre><code class="language-bash">#!/bin/bash
+set -euo pipefail
+
+KEYCHAIN="$RUNNER_TEMP/build.keychain-db"
+KEYCHAIN_PASSWORD="$(uuidgen)"
+
+# 1. 建临时 keychain，设为默认并解锁
+security create-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+security set-keychain-settings -lut 21600 "$KEYCHAIN"
+security unlock-keychain -p "$KEYCHAIN_PASSWORD" "$KEYCHAIN"
+security list-keychains -d user -s "$KEYCHAIN" $(security list-keychains -d user | tr -d '"')
+
+# 2. 导入分发证书，允许 codesign 无交互使用
+echo "$DIST_CERT_P12_BASE64" | base64 --decode &gt; "$RUNNER_TEMP/dist.p12"
+security import "$RUNNER_TEMP/dist.p12" -k "$KEYCHAIN" \
+  -P "$DIST_CERT_PASSWORD" -T /usr/bin/codesign
+security set-key-partition-list -S apple-tool:,apple: \
+  -k "$KEYCHAIN_PASSWORD" "$KEYCHAIN" &gt; /dev/null
+
+# 3. 安装描述文件
+PROFILE_DIR="$HOME/Library/MobileDevice/Provisioning Profiles"
+mkdir -p "$PROFILE_DIR"
+echo "$PROFILE_BASE64" | base64 --decode &gt; "$PROFILE_DIR/app_store.mobileprovision"
+
+rm -f "$RUNNER_TEMP/dist.p12"</code></pre>
+<p><code>set-key-partition-list</code> 这一步经常被漏掉，漏了的话 codesign 会卡住等一个永远不会出现的授权弹窗，表现为构建挂到超时。job 最后加一个 <code>if: always()</code> 的步骤执行 <code>security delete-keychain</code> 和删除描述文件。托管 runner 本身是一次性的虚拟机，但养成清理的习惯，以后换成自托管 runner 时不会出事。</p>
+<p>另外两条约束：发布工作流只在 <code>main</code> 分支的 push 或打 tag 时触发，PR 拿不到这些 Secrets；Secrets 放在 GitHub 的 Environment 里，只有声明了这个 Environment 的 job 能读到；如果你的套餐支持 Environment 的 required reviewers，再加上审批，谁都不能随手触发一次上传。</p>
+
+<h2>打包和上传 TestFlight</h2>
+<p>构建号用 <code>GITHUB_RUN_NUMBER</code>，同一个工作流内单调递增，不用往仓库提交版本号变更。两个前提：Info.plist 里的 <code>CFBundleVersion</code> 要引用 <code>$(CURRENT_PROJECT_VERSION)</code>，命令行覆盖才生效；迁移时如果 App Store Connect 里已有更大的构建号，要加一个固定偏移量，否则上传会因构建号重复被拒。归档和导出用 xcodebuild，上传用 <code>altool</code> 配 App Store Connect API Key，不再需要 Apple ID 加两步验证那一套：</p>
+<pre><code class="language-yaml">      - name: Archive
+        run: |
+          set -o pipefail
+          xcodebuild archive \
+            -project App.xcodeproj -scheme App \
+            -configuration Release \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -clonedSourcePackagesDirPath SourcePackages \
+            CURRENT_PROJECT_VERSION=${{ github.run_number }} \
+            | xcpretty
+
+      - name: Export IPA
+        run: |
+          xcodebuild -exportArchive \
+            -archivePath "$RUNNER_TEMP/App.xcarchive" \
+            -exportOptionsPlist ci/ExportOptions.plist \
+            -exportPath "$RUNNER_TEMP/export"
+
+      - name: Upload to TestFlight
+        env:
+          ASC_KEY_ID: ${{ secrets.ASC_KEY_ID }}
+          ASC_ISSUER_ID: ${{ secrets.ASC_ISSUER_ID }}
+          ASC_KEY_BASE64: ${{ secrets.ASC_KEY_BASE64 }}
+        run: |
+          mkdir -p ~/.appstoreconnect/private_keys
+          echo "$ASC_KEY_BASE64" | base64 --decode \
+            &gt; ~/.appstoreconnect/private_keys/AuthKey_${ASC_KEY_ID}.p8
+          xcrun altool --upload-app -t ios \
+            -f "$RUNNER_TEMP"/export/*.ipa \
+            --apiKey "$ASC_KEY_ID" --apiIssuer "$ASC_ISSUER_ID"</code></pre>
+<p><code>altool</code> 会去 <code>~/.appstoreconnect/private_keys</code> 下按 <code>AuthKey_&lt;KEY_ID&gt;.p8</code> 的文件名找密钥，文件名写错会报一个看不出原因的认证失败。API Key 在 App Store Connect 里建的时候角色给 "App Manager" 就够，不要给 Admin。</p>
+<p><code>ExportOptions.plist</code> 里 <code>method</code> 写 <code>app-store</code>，签名方式用 <code>manual</code>，并把 bundle id 到描述文件名的映射写死。用自动签名在 CI 上看似省事，但它需要账号登录态，还可能在你不知情的情况下帮你生成新的描述文件。</p>
+
+<h2>迁移后的变化和几个坑</h2>
+<ul>
+<li>以前"谁的电脑能打包"是个问题，现在任何人合并到 main 都会自动出一个 TestFlight 包，测试同学直接装。</li>
+<li>证书到期要提前换。p12 和描述文件有有效期，我在团队日历里记了到期日，并在工作流里加了一步检查描述文件过期时间，剩不到 30 天就在构建日志里打警告。</li>
+<li>模拟器名称跟着 Xcode 版本走，升级 Xcode 后 <code>iPhone 13</code> 这种 destination 可能不存在了，要一起改。</li>
+<li>偶发的模拟器启动超时确实存在，我们给测试步骤加了一次重试，但只重试一次，避免把真正的不稳定测试掩盖掉。</li>
+</ul>
+
+<h2>小结</h2>
+<p>托管 runner 最大的价值不是快，而是可复现：每次构建都从一台干净的机器开始，Xcode 版本、依赖、签名材料全部由仓库里的配置决定。花在维护那台 Mac mini 上的时间基本归零。真正需要投入精力的是签名那一块，把密钥的生命周期限制在单个 job 内，权限按最小化给，后面就很省心。</p>

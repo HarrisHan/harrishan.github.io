@@ -1,0 +1,128 @@
+<!--
+{"title": "iOS 接入 Apple Pay：从 Merchant ID 到支付令牌落到后端", "date": "2023-04-14", "slug": "ios-apple-pay-integration", "tags": ["iOS", "Apple Pay", "支付"], "summary": "iOS 接入 Apple Pay 的完整链路：证书配置、PassKit 流程、令牌原样传给后端，以及测试与审核经验。"}
+-->
+<p>最近在 App 里接了 Apple Pay，用户可以直接用钱包里的银行卡付款。前端代码量其实不大，真正花时间的是证书配置、和后端以及支付服务商对齐令牌格式、还有测试环境。这篇按接入顺序把整条链路讲一遍。</p>
+
+<h2>先理清各方角色</h2>
+<p>Apple Pay 本身不处理资金，它只负责在设备上安全地拿到一张卡的支付凭证，并加密成一个支付令牌（payment token）。真正发起扣款的是你的支付服务商（PSP）或收单方。一次支付的数据流大概是：</p>
+<ol>
+<li>App 构造支付请求，弹出 Apple Pay 面板；</li>
+<li>用户用 Face ID / Touch ID 授权，系统返回加密的支付令牌；</li>
+<li>App 把令牌原样发给自己的后端；</li>
+<li>后端把令牌交给 PSP，由 PSP 解密并向卡组织发起授权；</li>
+<li>后端把结果返回 App，App 告诉系统成功或失败，面板关闭。</li>
+</ol>
+<p>理解这一点很重要：App 端拿不到、也不应该拿到卡号。令牌是用你的支付处理证书对应的公钥加密的，只有持有私钥的一方才能解开。</p>
+
+<h2>Merchant ID 与证书</h2>
+<p>在开发者后台需要准备三样东西：</p>
+<ul>
+<li><strong>Merchant ID</strong>：形如 <code>merchant.com.example.app</code>，一个标识符，可以按环境建多个。</li>
+<li><strong>Apple Pay Payment Processing Certificate</strong>：令牌就是用它的公钥加密的。如果由 PSP 解密（绝大多数情况），CSR 由 PSP 生成，你上传到 Apple 后把生成的证书再交回给 PSP。私钥始终在 PSP 那边。</li>
+<li><strong>App 的 Capability</strong>：在 Xcode 的 Signing &amp; Capabilities 里打开 Apple Pay，勾上对应的 Merchant ID，这会写进 entitlements，描述文件也要重新生成。</li>
+</ul>
+<p>Merchant Identity Certificate 是给 Web 上的 Apple Pay 做商户校验用的，纯原生 App 场景不需要。证书有效期大约两年多，到期前要和 PSP 一起轮换，建议一开始就把到期日记下来。</p>
+
+<h2>PassKit 支付流程</h2>
+<p>先判断能不能展示 Apple Pay 按钮。这里有两个层级：设备支持 Apple Pay，以及用户钱包里有我们支持的卡网络的卡。</p>
+<pre><code class="language-swift">import PassKit
+
+enum ApplePayAvailability {
+    case unavailable          // 设备或地区不支持，不展示按钮
+    case needsSetup           // 支持但没有可用卡，展示"设置 Apple Pay"
+    case ready
+}
+
+let supportedNetworks: [PKPaymentNetwork] = [.visa, .masterCard, .amex, .discover]
+
+func checkApplePay() -&gt; ApplePayAvailability {
+    guard PKPaymentAuthorizationController.canMakePayments() else { return .unavailable }
+    return PKPaymentAuthorizationController.canMakePayments(usingNetworks: supportedNetworks)
+        ? .ready : .needsSetup
+}</code></pre>
+<p>按钮一定用系统的 <code>PKPaymentButton</code>，类型选 <code>.buy</code> 或 <code>.setUp</code>，不要自己画。然后构造请求并展示面板。我们用的是 <code>PKPaymentAuthorizationController</code>，它不依赖 UIViewController，放在 SwiftUI 里更方便：</p>
+<pre><code class="language-swift">final class ApplePayCoordinator: NSObject, PKPaymentAuthorizationControllerDelegate {
+    private var completion: ((Bool) -&gt; Void)?
+    private let api: PaymentAPI
+
+    init(api: PaymentAPI) { self.api = api }
+
+    func pay(orderId: String, amount: NSDecimalNumber, completion: @escaping (Bool) -&gt; Void) {
+        let request = PKPaymentRequest()
+        request.merchantIdentifier = "merchant.com.example.app"
+        request.countryCode = "US"
+        request.currencyCode = "USD"
+        request.supportedNetworks = supportedNetworks
+        request.merchantCapabilities = .capability3DS
+        request.paymentSummaryItems = [
+            PKPaymentSummaryItem(label: "订单金额", amount: amount),
+            // 最后一项是总计，label 显示为商户名
+            PKPaymentSummaryItem(label: "Example Store", amount: amount)
+        ]
+        request.applicationData = orderId.data(using: .utf8)
+
+        self.completion = completion
+        let controller = PKPaymentAuthorizationController(paymentRequest: request)
+        controller.delegate = self
+        controller.present { presented in
+            if !presented { completion(false) }
+        }
+    }
+
+    func paymentAuthorizationController(
+        _ controller: PKPaymentAuthorizationController,
+        didAuthorizePayment payment: PKPayment,
+        handler: @escaping (PKPaymentAuthorizationResult) -&gt; Void
+    ) {
+        Task { @MainActor in
+            do {
+                try await api.submitApplePayToken(payment.token.paymentData)
+                handler(PKPaymentAuthorizationResult(status: .success, errors: nil))
+                completion?(true)
+            } catch {
+                handler(PKPaymentAuthorizationResult(status: .failure, errors: [error]))
+                completion?(false)
+            }
+            completion = nil
+        }
+    }
+
+    func paymentAuthorizationControllerDidFinish(_ controller: PKPaymentAuthorizationController) {
+        controller.dismiss()
+    }
+}</code></pre>
+<p>注意 <code>paymentSummaryItems</code> 的最后一项是总计，它的 label 会显示成"付款给 XXX"，要写商户名而不是"合计"。<code>applicationData</code> 会被哈希后放进令牌里，可以用来把令牌和订单绑定，防止同一个令牌被挪到别的订单上用。</p>
+<p>还有一个时间约束：用户授权后，系统会等你调用 <code>handler</code>，大约 30 秒内不回调面板就会超时报错。所以后端这个接口要快，不要在里面串行做一堆和扣款无关的事情。</p>
+
+<h2>令牌怎么传给后端</h2>
+<p><code>payment.token.paymentData</code> 是一段 JSON 的二进制，大致结构是：</p>
+<pre><code class="language-json">{
+  "version": "EC_v1",
+  "data": "&lt;base64 加密数据&gt;",
+  "signature": "&lt;base64 PKCS7 签名&gt;",
+  "header": {
+    "ephemeralPublicKey": "&lt;base64&gt;",
+    "publicKeyHash": "&lt;base64&gt;",
+    "transactionId": "&lt;hex&gt;"
+  }
+}</code></pre>
+<p>我们和后端约定的规则很简单：<strong>App 不解析、不修改，整个 paymentData 做 base64 后放进请求体</strong>，再附上订单号和 <code>payment.token.paymentMethod.network</code>、<code>displayName</code> 这些仅用于展示的信息。后端原样转给 PSP。这里踩过一个坑：一开始我们把 paymentData 转成 String 塞进请求的一个字段，后端又按自己的模型解析、重新拼装后转给 PSP，中间多了一层转义，PSP 那边拿到的是带反斜杠的字符串，直接解析失败。签名校验依赖的是解出来的各字段值，不是 JSON 文本本身，但每多一层转换就多一处出错的机会，所以我们干脆规定按字节原样 base64 一次，两端都不碰内容。</p>
+<p>另外几条后端侧的约定：</p>
+<ul>
+<li>令牌不落日志，也不长期存库，它本质上是一次性的支付凭证；</li>
+<li>以 <code>transactionId</code> 或订单号做幂等，App 重试时不会重复扣款；</li>
+<li>App 拿到成功只用于关闭面板和展示，订单最终状态以后端回调为准。</li>
+</ul>
+
+<h2>测试与审核</h2>
+<p>沙盒测试要在 App Store Connect 里建一个 Sandbox Tester 账号，在测试设备上退出真实 Apple ID、登录这个沙盒账号，然后在钱包里添加 Apple 文档里公布的测试卡号。沙盒环境下生成的令牌只能被 PSP 的测试环境接受，所以要确保 App 的测试包、后端测试环境、PSP 沙盒三者对齐，任何一方接到生产就会报解密失败。模拟器也能弹出面板，适合调 UI，但完整链路还是要上真机。</p>
+<p>审核方面我们遇到过或提前规避的几点：</p>
+<ul>
+<li><strong>虚拟商品不能用 Apple Pay。</strong>会员、App 内功能解锁这类数字内容必须走 IAP，Apple Pay 只能用于实物商品或 App 外消费的服务。审核员会看你在卖什么。</li>
+<li><strong>按钮规范。</strong>必须用系统按钮或官方素材，不能改颜色、文案，也不能比其他支付方式的按钮更不显眼。</li>
+<li><strong>入口要可达。</strong>审核员手里不一定有能用的卡，要在审核备注里说明 Apple Pay 入口在哪，必要时提供测试账号。</li>
+<li><strong>Capability 和描述文件不一致。</strong>本地调试正常、提交后在 TestFlight 上按钮不显示，多半是发布用的描述文件没有包含 Apple Pay 权限，重新生成即可。</li>
+</ul>
+
+<h2>小结</h2>
+<p>Apple Pay 在客户端侧的代码不到两百行，难点都在边界上：证书归谁管、令牌按什么格式传、环境怎么对齐。把"App 只是令牌的搬运工"这个原则定下来，客户端、后端和 PSP 的职责就清楚了，排查问题时也知道该看哪一段。</p>

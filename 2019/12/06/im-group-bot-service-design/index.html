@@ -1,0 +1,118 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>群消息机器人服务的设计：接入、调度与发送限频 — Harris Han</title>
+  <meta name="description" content="把群机器人当成一个普通的后端系统来设计：统一消息接入、可靠的定时任务调度，以及按平台配额和用户体验来控制发送节奏。">
+  <meta name="author" content="Harris Han">
+  <link rel="canonical" href="https://harrishan.github.io/2019/12/06/im-group-bot-service-design/">
+  <meta property="og:site_name" content="Harris Han">
+  <meta property="og:title" content="群消息机器人服务的设计：接入、调度与发送限频">
+  <meta property="og:description" content="把群机器人当成一个普通的后端系统来设计：统一消息接入、可靠的定时任务调度，以及按平台配额和用户体验来控制发送节奏。">
+  <meta property="og:url" content="https://harrishan.github.io/2019/12/06/im-group-bot-service-design/">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231d1d1b'/%3E%3Cpath d='M18 17v30M46 17v30M18 32h28' stroke='%23f2eee6' stroke-width='7'/%3E%3Ccircle cx='47' cy='17' r='6' fill='%23c84a32'/%3E%3C/svg%3E">
+  <link rel="alternate" type="application/atom+xml" title="Harris Han" href="/atom.xml">
+  <link rel="stylesheet" href="/css/style.css?v=20261218">
+  <meta property="og:type" content="article">
+  <meta property="article:published_time" content="2019-12-06">
+</head>
+<body class="post-page">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="masthead">
+    <a class="wordmark" href="/" aria-label="Harris Han 首页">Harris Han<span class="wordmark-mark">.</span></a>
+    <nav class="primary-nav" aria-label="主导航"><a href="/">首页</a><a class="is-current" aria-current="page" href="/archives/">文章</a><a href="/aboutme/">经历</a><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer">GitHub ↗</a></nav>
+  </header>
+  <main id="main" class="shell">
+    <article class="post">
+      <header class="post-head">
+        <p class="post-meta"><time datetime="2019-12-06">2019.12.06</time><span>·</span><a href="/archives/#kidswant">孩子王 时期</a><span>·</span>约 8 分钟</p>
+        <h1>群消息机器人服务的设计：接入、调度与发送限频</h1>
+        <p class="post-dek">把群机器人当成一个普通的后端系统来设计：统一消息接入、可靠的定时任务调度，以及按平台配额和用户体验来控制发送节奏。</p>
+        <p class="post-tags"><a class="tag" href="/tags/#后端">后端</a><a class="tag" href="/tags/#架构">架构</a><a class="tag" href="/tags/#Redis">Redis</a></p>
+      </header>
+      <div class="prose">
+<p>今年有相当一部分时间花在一个群消息机器人服务上：运营同学在后台配置好内容和时间，机器人按计划往一批群里发通知，同时能响应群里的关键词做自动回复。听起来像个脚本就能搞定的事，真做成一个服务，会碰到消息接入、任务调度、发送节奏三类典型的工程问题。这里把思路整理成通用的设计，不涉及任何具体平台的私有接口，前提是只使用平台开放的、明确允许的接入方式。</p>
+
+<h2>整体结构</h2>
+<p>服务拆成三层：</p>
+<ul>
+<li><strong>接入层</strong>：对接 IM 平台的开放接口，负责收消息（回调或长连接）和发消息，屏蔽不同平台的协议差异；</li>
+<li><strong>调度层</strong>：管理定时任务、把一个“群发任务”拆成一条条发送指令；</li>
+<li><strong>发送层</strong>：按配额和节奏把指令真正发出去，处理失败重试和结果回写。</li>
+</ul>
+<p>三层之间用消息队列解耦。最早的版本是在定时任务里直接循环调用发送接口，一次任务涉及几百个群时，单个线程要跑很久，中间进程重启任务就只执行了一半，而且没人知道执行到了哪里。</p>
+
+<h2>消息接入：先把消息标准化</h2>
+<p>平台推过来的回调格式五花八门，接入层第一件事是把它们转成内部统一的事件结构，带上事件 ID、群 ID、发送者、消息类型和原始内容，然后立刻写入队列、立刻返回。回调处理里不要做任何业务逻辑，很多平台对回调响应时间有要求，超时会重推，重推又会带来重复处理。</p>
+<p>既然会重推，消费端就必须幂等。我们用事件 ID 在 Redis 里做一次 <code>SET NX</code>，带过期时间，拿不到锁就说明处理过了：</p>
+<pre class="code"><span class="code-lang">java</span><code class="language-java"><span class="tk-k">public</span> boolean tryAcquire(<span class="tk-t">String</span> eventId) {
+    <span class="tk-c">// 24 小时足够覆盖平台的重推窗口</span>
+    <span class="tk-t">Boolean</span> ok = redisTemplate.opsForValue()
+            .setIfAbsent(<span class="tk-s">"bot:evt:"</span> + eventId, <span class="tk-s">"1"</span>, <span class="tk-n">24</span>, <span class="tk-t">TimeUnit</span>.<span class="tk-t">HOURS</span>);
+    <span class="tk-k">return</span> <span class="tk-t">Boolean</span>.<span class="tk-t">TRUE</span>.equals(ok);
+}
+</code></pre>
+<p>Spring Data Redis 2.1 开始 <code>setIfAbsent</code> 支持直接带过期时间，底层是一条 <code>SET key value NX EX</code>，避免了先 SETNX 再 EXPIRE 中间崩溃导致 key 永不过期的问题。要注意的是，拿到标记后如果业务处理失败，要把这个 key 删掉，否则平台下一次重推会被当成“已处理”跳过，这条事件就丢了。</p>
+
+<h2>任务调度：拆分、持久化、可恢复</h2>
+<p>一个群发任务在创建时就被拆成 N 条发送指令持久化到数据库，每条指令有自己的状态（待发送 / 发送中 / 成功 / 失败）和计划发送时间。调度器只负责一件事：定期把“计划时间已到、状态为待发送”的指令捞出来投递到发送队列。</p>
+<p>到点触发我们用的是 Redis 有序集合做延迟队列，score 是计划发送时间戳。多实例部署时，靠 Lua 脚本把“取出到期元素并删除”做成原子操作，避免同一条指令被两个实例同时取走：</p>
+<pre class="code"><span class="code-lang">java</span><code class="language-java"><span class="tk-k">private</span> <span class="tk-k">static</span> <span class="tk-k">final</span> <span class="tk-t">String</span> <span class="tk-t">POLL_DUE</span> =
+    <span class="tk-s">"local items = redis.call('ZRANGEBYSCORE', KEYS[1], 0, ARGV[1], 'LIMIT', 0, ARGV[2]) "</span> +
+    <span class="tk-s">"if #items &gt; 0 then redis.call('ZREM', KEYS[1], unpack(items)) end "</span> +
+    <span class="tk-s">"return items"</span>;
+
+<span class="tk-k">public</span> <span class="tk-t">List</span>&lt;<span class="tk-t">String</span>&gt; pollDue(int batch) {
+    <span class="tk-t">String</span> now = <span class="tk-t">String</span>.valueOf(<span class="tk-t">System</span>.currentTimeMillis());
+    <span class="tk-k">return</span> redisTemplate.execute(
+        <span class="tk-k">new</span> <span class="tk-t">DefaultRedisScript</span>&lt;&gt;(<span class="tk-t">POLL_DUE</span>, <span class="tk-t">List</span>.<span class="tk-k">class</span>),
+        <span class="tk-t">Collections</span>.singletonList(<span class="tk-s">"bot:delay"</span>), now, <span class="tk-t">String</span>.valueOf(batch));
+}
+</code></pre>
+<p>Redis 只是“闹钟”，真正的状态在数据库里。服务重启或 Redis 数据丢失时，有一个补偿任务扫描数据库中“已到期但仍是待发送”的指令重新入队。发送前再用数据库的条件更新（<code>UPDATE ... SET status='SENDING' WHERE id=? AND status='PENDING'</code>）抢占一次，影响行数为 0 就放弃，这样即使重复入队也不会重复发送。</p>
+
+<h2>发送限频：配额是硬约束，节奏是体验</h2>
+<p>任何 IM 平台对机器人都有调用频率限制，这是硬约束，超了轻则报错，重则接口能力被收回。另一方面，就算平台允许，一口气在同一时刻往几百个群推同样的内容，对群成员来说也是打扰。所以发送层要同时满足两件事：<strong>不超过平台公布的配额</strong>，以及<strong>让消息到达的节奏对用户友好</strong>。</p>
+<p>配额控制用令牌桶，按平台文档给出的维度分别建桶（比如全局每秒、单群每分钟），同样用 Lua 在 Redis 里实现，保证多实例共享同一个桶：</p>
+<pre class="code"><span class="code-lang">java</span><code class="language-java"><span class="tk-c">// KEYS[1]=桶 key；ARGV: 容量, 每毫秒补充速率, 当前时间毫秒</span>
+<span class="tk-k">private</span> <span class="tk-k">static</span> <span class="tk-k">final</span> <span class="tk-t">String</span> <span class="tk-t">TOKEN_BUCKET</span> =
+    <span class="tk-s">"local b = redis.call('HMGET', KEYS[1], 'tokens', 'ts') "</span> +
+    <span class="tk-s">"local cap = tonumber(ARGV[1]); local rate = tonumber(ARGV[2]); local now = tonumber(ARGV[3]) "</span> +
+    <span class="tk-s">"local tokens = tonumber(b[1]) or cap; local ts = tonumber(b[2]) or now "</span> +
+    <span class="tk-s">"tokens = math.min(cap, tokens + (now - ts) * rate) "</span> +
+    <span class="tk-s">"local ok = 0 "</span> +
+    <span class="tk-s">"if tokens &gt;= 1 then tokens = tokens - 1; ok = 1 end "</span> +
+    <span class="tk-s">"redis.call('HMSET', KEYS[1], 'tokens', tokens, 'ts', now) "</span> +
+    <span class="tk-s">"redis.call('PEXPIRE', KEYS[1], 60000) "</span> +
+    <span class="tk-s">"return ok"</span>;
+</code></pre>
+<p>拿不到令牌的指令不会丢弃，而是以一个较短的延迟重新放回延迟队列。节奏方面，我们在业务上加了几条规则：</p>
+<ul>
+<li>同一任务的发送在计划时间后的一个窗口内均匀摊开，而不是同一秒全部发出；</li>
+<li>每个群设置每日主动推送条数上限，运营后台在创建任务时就提示超限；</li>
+<li>夜间时段默认不发送，任务顺延到早上；</li>
+<li>群里有人反馈“退订”关键词，该群自动进入静默名单。</li>
+</ul>
+<p>平台返回限频类错误码时，发送层要尊重它：按返回的等待时间（如果有）退避，并临时调低该维度的速率，而不是立即重试。重试只针对网络超时这类不确定结果，对“内容不合规”“无权限”这类确定性失败直接标记失败、通知运营。</p>
+
+<h2>关键词自动回复</h2>
+<p>收消息这条链路相对简单，但有两点容易做错。一是匹配规则的加载：运营会频繁修改关键词，每条消息都查一次数据库显然不行，我们把规则缓存在本地内存，后台修改时发一条广播通知各实例刷新，同时保留一个定时全量刷新兜底，防止广播丢失导致实例之间规则不一致。二是防止机器人之间互相回复形成死循环：机器人自己发出的消息、以及其他机器人账号的消息，在接入层就过滤掉；同一群同一规则设置冷却时间，几分钟内只响应一次，避免群里有人反复刷关键词时机器人跟着刷屏。</p>
+<p>自动回复同样要经过发送层的令牌桶。它和群发任务共享平台配额，所以我们给两类流量分了优先级：自动回复是用户主动触发的，优先级更高，群发任务在配额紧张时让路。实现上是两个队列，发送层消费时先看高优先级队列。</p>
+
+<h2>可观测性</h2>
+<p>每条指令的状态变化都落库，后台能看到一个任务的发送进度、失败原因分布。再加上几个关键监控：延迟队列积压量、令牌桶拒绝率、平台错误码分布。积压量持续上涨通常意味着配额设置偏小或者下游接口变慢，比等运营同学来问“消息怎么还没发出去”早得多。</p>
+
+<h2>小结</h2>
+<p>群机器人本质上是一个“定时 + 批量 + 受限速的外部调用”系统。把任务拆成可持久化、可幂等的最小单元，用延迟队列做触发、用数据库做真相、用令牌桶守住配额，剩下的就是在平台规则和用户体验之间定好节奏。真正让系统长期可用的，不是绕开限制的技巧，而是严格待在限制之内。</p>
+      </div>
+    </article>
+    <nav class="pager" aria-label="上一篇 / 下一篇"><a class="pager-prev" href="/2019/03/22/im-sdk-message-reliability/"><span>← 更早</span>自研 IM SDK 的消息可靠性：ID、ACK、重传与离线同步</a><a class="pager-next" href="/2020/09/10/flutter-add-to-app-ios/"><span>更新 →</span>Flutter add-to-app：在已有 iOS 工程里集成 Flutter 模块</a></nav>
+  </main>
+  <footer class="site-foot">
+    <p class="site-foot-name">Harris Han</p>
+    <p class="site-foot-tag">iOS, smart contracts &amp; on-chain payments.</p>
+    <nav class="site-foot-links" aria-label="联系方式"><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer me">GitHub ↗</a><a href="mailto:harrishanhui@gmail.com">Email</a><a href="/atom.xml">RSS</a></nav>
+  </footer>
+</body>
+</html>

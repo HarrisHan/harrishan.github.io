@@ -1,0 +1,169 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>ERC-3009 transferWithAuthorization 与 Permit2 怎么选 — Harris Han</title>
+  <meta name="description" content="ERC-3009 和 Permit2 怎么选、随机 nonce 怎么生成，以及为什么要用 receiveWithAuthorization。">
+  <meta name="author" content="Harris Han">
+  <link rel="canonical" href="https://harrishan.github.io/2025/05/23/erc3009-vs-permit2/">
+  <meta property="og:site_name" content="Harris Han">
+  <meta property="og:title" content="ERC-3009 transferWithAuthorization 与 Permit2 怎么选">
+  <meta property="og:description" content="ERC-3009 和 Permit2 怎么选、随机 nonce 怎么生成，以及为什么要用 receiveWithAuthorization。">
+  <meta property="og:url" content="https://harrishan.github.io/2025/05/23/erc3009-vs-permit2/">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231d1d1b'/%3E%3Cpath d='M18 17v30M46 17v30M18 32h28' stroke='%23f2eee6' stroke-width='7'/%3E%3Ccircle cx='47' cy='17' r='6' fill='%23c84a32'/%3E%3C/svg%3E">
+  <link rel="alternate" type="application/atom+xml" title="Harris Han" href="/atom.xml">
+  <link rel="stylesheet" href="/css/style.css?v=20261218">
+  <meta property="og:type" content="article">
+  <meta property="article:published_time" content="2025-05-23">
+</head>
+<body class="post-page">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="masthead">
+    <a class="wordmark" href="/" aria-label="Harris Han 首页">Harris Han<span class="wordmark-mark">.</span></a>
+    <nav class="primary-nav" aria-label="主导航"><a href="/">首页</a><a class="is-current" aria-current="page" href="/archives/">文章</a><a href="/aboutme/">经历</a><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer">GitHub ↗</a></nav>
+  </header>
+  <main id="main" class="shell">
+    <article class="post">
+      <header class="post-head">
+        <p class="post-meta"><time datetime="2025-05-23">2025.05.23</time><span>·</span><a href="/archives/#dcs">DCS Card Centre 时期</a><span>·</span>约 13 分钟</p>
+        <h1>ERC-3009 transferWithAuthorization 与 Permit2 怎么选</h1>
+        <p class="post-dek">ERC-3009 和 Permit2 怎么选、随机 nonce 怎么生成，以及为什么要用 receiveWithAuthorization。</p>
+        <p class="post-tags"><a class="tag" href="/tags/#Web3">Web3</a><a class="tag" href="/tags/#Solidity">Solidity</a><a class="tag" href="/tags/#USDC">USDC</a><a class="tag" href="/tags/#安全">安全</a></p>
+      </header>
+      <div class="prose">
+<p>去年把收款改成 Permit2 签名授权之后，用户体验好了很多，但有一个问题一直没解决：用户第一次用某个币付款时，还是得先给 Permit2 发一笔 approve。对稳定币收款来说，大部分流量其实集中在 USDC 上，而 USDC 本身就支持另一套签名转账标准 ERC-3009，完全不需要 approve。于是这阵子我们给 USDC 单独加了一条 ERC-3009 的通道。这篇记录一下两者的差别和选型思路，重点讲一个很容易踩的坑：抢跑。</p>
+
+<h2>ERC-3009 是什么</h2>
+<p>ERC-3009 最初是为 USDC 设计的签名转账提案，在 USDC 的 FiatToken V2 合约里实现，目前状态仍是 Draft，但 USDC、EURC 这类 FiatToken 系代币都按它实现了。核心接口有三个：</p>
+<ul>
+<li><code>transferWithAuthorization(from, to, value, validAfter, validBefore, nonce, v, r, s)</code>：任何人拿着 from 的签名都可以提交，把钱从 from 转给 to。</li>
+<li><code>receiveWithAuthorization(...)</code>：参数完全一样，但多了一条限制 <code>msg.sender == to</code>，只有收款方自己能提交。</li>
+<li><code>cancelAuthorization(authorizer, nonce, v, r, s)</code>：用户签名作废一个还没用的授权。</li>
+</ul>
+<p>签名同样是 EIP-712 结构化数据，domain 是代币合约自己的，类型分别是 <code>TransferWithAuthorization</code> 和 <code>ReceiveWithAuthorization</code>。注意这两个类型的 typeHash 不同，给 transfer 签的签名不能拿去 receive，反之亦然。前端签名时类型名必须和合约里最终调用的函数一致。</p>
+
+<h2>和 Permit2 的本质差异</h2>
+<table>
+<thead><tr><th>维度</th><th>ERC-3009</th><th>Permit2 SignatureTransfer</th></tr></thead>
+<tbody>
+<tr><td>代币要求</td><td>代币合约自己实现，主要是 USDC、EURC 等</td><td>任意 ERC-20</td></tr>
+<tr><td>首次使用</td><td>无需 approve</td><td>需要给 Permit2 approve 一次</td></tr>
+<tr><td>nonce</td><td>bytes32 随机值，每个 authorizer 独立记录</td><td>uint256 无序 bitmap</td></tr>
+<tr><td>时间窗口</td><td>validAfter 和 validBefore 两端</td><td>只有 deadline</td></tr>
+<tr><td>绑定调用方</td><td>transfer 不绑定，receive 绑定 to</td><td>spender 固定为 msg.sender</td></tr>
+<tr><td>业务字段</td><td>无 witness 机制</td><td>可用 witness 绑定订单</td></tr>
+</tbody>
+</table>
+<p>结论很直接：如果币是 USDC 这类支持 ERC-3009 的代币，优先走 3009，用户全程零 gas、零 approve，只签一次名；其他代币走 Permit2。两条路在后端抽象成同一个"签名支付"接口，前端按代币能力选择签哪种结构。</p>
+
+<h2>随机 nonce 的设计</h2>
+<p>ERC-3009 的 nonce 是 32 字节，标准明确建议随机生成，而不是递增。原因和 Permit2 的无序 nonce 一样：同一个用户可能同时有好几个未完成的授权，如果是递增 nonce，前一个没上链，后一个就一定失败。合约内部用 <code>mapping(address =&gt; mapping(bytes32 =&gt; bool))</code> 记录每个 nonce 是否已用，可以通过 <code>authorizationState(authorizer, nonce)</code> 查询。</p>
+<p>我们没有用纯随机，而是把订单号也揉进去，方便排查：</p>
+<pre class="code"><span class="code-lang">java</span><code class="language-java"><span class="tk-c">// nonce = keccak256(订单号 ‖ 16 字节随机数)，既不可预测，又能从订单反查</span>
+<span class="tk-c">// orderId 是 32 字节（对应合约里的 bytes32），salt 随订单一起存库，提交交易时要传给合约</span>
+byte[] salt = <span class="tk-k">new</span> byte[<span class="tk-n">16</span>];
+<span class="tk-t">SECURE_RANDOM</span>.nextBytes(salt);
+byte[] packed = <span class="tk-t">ByteBuffer</span>.allocate(orderId.length + salt.length)
+        .put(orderId)
+        .put(salt)
+        .array();
+byte[] nonce = <span class="tk-t">Hash</span>.sha3(packed); <span class="tk-c">// web3j 的 keccak256</span>
+</code></pre>
+<p>不能只用订单号做哈希：同一个订单可能有不止一次合法的付款，比如少付了要补差额，或者退款后重新支付。nonce 固定的话，第二次签名永远会因为 nonce 已用而失败。"一个订单只能付一次"应该由后端的订单状态保证，而不是靠 nonce 撞车。加一段随机数让每次签名都独立，同时订单号仍然能通过 salt 重新算出来对上。</p>
+<p>时间窗口方面，USDC 合约里的判断是 <code>block.timestamp &gt; validAfter</code> 且 <code>block.timestamp &lt; validBefore</code>，都是严格不等号。validAfter 直接给 0 就行，validBefore 和订单过期时间对齐。</p>
+
+<h2>抢跑：为什么合约里要用 receiveWithAuthorization</h2>
+<p>最初的实现是这样的：收款合约提供一个 <code>pay</code> 方法，内部先调用 USDC 的 <code>transferWithAuthorization</code> 把钱转进来，再做记账、发事件、转给商户。</p>
+<p>问题在于 <code>transferWithAuthorization</code> 不检查调用者。我们的交易广播出去之后，签名就在公开的 mempool 里了。任何人都可以把签名参数抠出来，用更高的 gas 直接去调 USDC 合约的 <code>transferWithAuthorization</code>。结果是：</p>
+<ol>
+<li>攻击者的交易先上链，钱确实从用户转进了我们的合约，nonce 被标记为已用；</li>
+<li>我们的 <code>pay</code> 交易随后执行，内部调用因为 nonce 已用而 revert，整笔回滚；</li>
+<li>合约余额多了一笔钱，但没有任何订单记账，也没有付款事件。</li>
+</ol>
+<p>攻击者自己赚不到钱，但能让支付流程卡住，还得人工对账补单，这就是典型的 griefing。标准里早就预见到这个问题，所以才有 <code>receiveWithAuthorization</code>：它要求 <code>msg.sender == to</code>，只有收款合约自己能提交，别人抄走签名也没用。</p>
+<p>对比一下就能看出 Permit2 为什么天然没有这个问题：Permit2 的签名里有 spender，验签时用的是 <code>msg.sender</code>，签名只能由指定合约兑现。ERC-3009 的 transfer 版本没有这层绑定，相当于把"谁来提交"完全放开了，它适合的是用户直接把签名交给收款人、收款人自己提交的场景，而不是被包在另一个合约里调用。</p>
+<pre class="code"><span class="code-lang">solidity</span><code class="language-solidity"><span class="tk-k">interface</span> <span class="tk-t">IERC3009</span> {
+    <span class="tk-k">function</span> receiveWithAuthorization(
+        <span class="tk-k">address</span> from,
+        <span class="tk-k">address</span> to,
+        <span class="tk-k">uint256</span> value,
+        <span class="tk-k">uint256</span> validAfter,
+        <span class="tk-k">uint256</span> validBefore,
+        <span class="tk-k">bytes32</span> nonce,
+        <span class="tk-k">uint8</span> v,
+        <span class="tk-k">bytes32</span> r,
+        <span class="tk-k">bytes32</span> s
+    ) <span class="tk-k">external</span>;
+}
+
+<span class="tk-k">contract</span> <span class="tk-t">Checkout</span> {
+    <span class="tk-k">event</span> <span class="tk-t">Paid</span>(<span class="tk-k">bytes32</span> indexed orderId, <span class="tk-k">address</span> indexed payer, <span class="tk-k">address</span> token, <span class="tk-k">uint256</span> amount);
+
+    <span class="tk-k">function</span> payWith3009(
+        <span class="tk-k">bytes32</span> orderId,
+        <span class="tk-t">IERC3009</span> token,
+        <span class="tk-k">address</span> from,
+        <span class="tk-k">uint256</span> value,
+        <span class="tk-k">uint256</span> validBefore,
+        bytes16 salt,
+        <span class="tk-k">uint8</span> v,
+        <span class="tk-k">bytes32</span> r,
+        <span class="tk-k">bytes32</span> s
+    ) <span class="tk-k">external</span> {
+        <span class="tk-c">// nonce 由订单号和 salt 现算：换了 orderId，nonce 就对不上签名</span>
+        <span class="tk-k">bytes32</span> nonce = keccak256(<span class="tk-k">abi</span>.encodePacked(orderId, salt));
+        <span class="tk-c">// to 固定为 address(this)，签名里也必须是本合约地址</span>
+        token.receiveWithAuthorization(from, <span class="tk-k">address</span>(<span class="tk-k">this</span>), value, <span class="tk-n">0</span>, validBefore, nonce, v, r, s);
+        <span class="tk-c">// 只有上面成功了才会走到这里，记账和资金移动在同一笔交易里原子完成</span>
+        <span class="tk-k">emit</span> <span class="tk-t">Paid</span>(orderId, from, <span class="tk-k">address</span>(token), value);
+    }
+}
+</code></pre>
+<p>还有一个更隐蔽的版本：即使用了 <code>receiveWithAuthorization</code>，如果 <code>pay</code> 方法本身谁都能调，攻击者也可以抄走参数、换一个 orderId 先提交，把钱记到别的订单上。所以订单号最好也进签名。ERC-3009 没有 witness，我们的做法就是上面代码里那样：nonce 不作为参数传入，而是由 orderId 和 salt 在合约里现算。攻击者换掉 orderId，算出来的 nonce 就和用户签名里的不一致，验签直接失败。这也是前面 Java 那段 nonce 生成方式的用意，两边的拼接方式必须完全一致（bytes32 加 bytes16 的紧凑编码）。</p>
+
+<h2>前端签名的坑：domain 不要写死</h2>
+<p>ERC-3009 的 domain 是代币合约自己的 name 和 version。以太坊主网 USDC 是 <code>name = "USD Coin"</code>、<code>version = "2"</code>，但不同链、不同部署（原生 USDC 和跨链桥映射的版本）并不总是一样，桥映射版本甚至可能根本不支持 3009。如果前端把主网的 name 写死，换一条链签名就可能一直验不过，而 revert 信息只是一句笼统的 invalid signature，很难一眼看出是 domain 的问题。</p>
+<p>现在的做法是后端维护一份"代币能力表"，上线新代币时用脚本从链上读出 <code>name()</code>、<code>version()</code>，本地算一遍 domainSeparator，和合约的 <code>DOMAIN_SEPARATOR()</code> 比对一致才允许开启 3009 通道：</p>
+<pre class="code"><span class="code-lang">typescript</span><code class="language-typescript"><span class="tk-k">const</span> [name, version, onchainSeparator] = <span class="tk-k">await</span> <span class="tk-t">Promise</span>.all([
+  token.name(),
+  token.version(),
+  token.<span class="tk-t">DOMAIN_SEPARATOR</span>(),
+]);
+
+<span class="tk-k">const</span> local = ethers.<span class="tk-t">TypedDataEncoder</span>.hashDomain({
+  name,
+  version,
+  chainId,
+  verifyingContract: tokenAddress,
+});
+
+<span class="tk-k">if</span> (local !== onchainSeparator) {
+  <span class="tk-k">throw</span> <span class="tk-k">new</span> <span class="tk-t">Error</span>(`domain mismatch on ${tokenAddress}, <span class="tk-n">3009</span> 通道不开`);
+}
+</code></pre>
+
+<h2>后端提交前做什么</h2>
+<p>签名从前端回到后端之后，我们不会立刻上链，而是先过三道检查。第一，用 <code>authorizationState(from, nonce)</code> 查这个 nonce 是否已经用过或被取消；transfer、receive、cancel 三个函数共用同一套 nonce 状态，用户在别处签过同一个 nonce 也会冲突。第二，检查 <code>validBefore</code> 离现在还剩多久，剩余时间不够一笔交易稳定上链的，直接让用户重签，而不是发出去赌运气。第三，用 <code>eth_call</code> 把整笔 <code>payWith3009</code> 模拟一遍，余额不足、黑名单、签名不对都能在这里拦住，返回给前端一个明确的错误。</p>
+<p>还有一点容易忽略：签名一旦交到我们手里，在过期之前它就是一张"随时可兑现的支票"。用户反悔想取消，得自己再签一个 <code>cancelAuthorization</code> 并有人提交上链。所以 validBefore 宁可短，过期了让用户重签，也比留一张长期有效的授权在外面安全。</p>
+
+<h2>其他注意事项</h2>
+<ul>
+<li><strong>合约钱包。</strong>早期版本的 USDC 只接受 v、r、s 形式的 ECDSA 签名，合约钱包用不了。较新版本增加了接受 <code>bytes signature</code> 的重载并支持 EIP-1271，但具体某条链上部署的是哪个版本，要以链上实际代码为准。</li>
+<li><strong>黑名单。</strong>USDC 有冻结功能，from 或 to 被拉黑时调用会 revert。错误信息要映射成用户能理解的提示。</li>
+<li><strong>gas 由谁付。</strong>3009 和 Permit2 都是用户只签名、交易由我们的后端账户提交，gas 实际是平台承担，成本要算进费率里。</li>
+</ul>
+
+<h2>小结</h2>
+<p>ERC-3009 是"代币原生的签名转账"，体验最好但只有少数代币支持；Permit2 是"通用方案"，代价是首次 approve。两者都用随机或无序 nonce 支持并发授权。真正决定安全性的是调用方式：合约收款一律用 <code>receiveWithAuthorization</code>，并且把订单信息绑进签名，否则签名一进 mempool 就可能被人抢先用掉。</p>
+      </div>
+    </article>
+    <nav class="pager" aria-label="上一篇 / 下一篇"><a class="pager-prev" href="/2024/11/15/eip712-permit2/"><span>← 更早</span>EIP-712 与 Permit2：用签名替代 approve 的支付授权</a><a class="pager-next" href="/2025/10/17/eip7702-delegation/"><span>更新 →</span>EIP-7702 上线之后：EOA 临时委托合约代码能做什么</a></nav>
+  </main>
+  <footer class="site-foot">
+    <p class="site-foot-name">Harris Han</p>
+    <p class="site-foot-tag">iOS, smart contracts &amp; on-chain payments.</p>
+    <nav class="site-foot-links" aria-label="联系方式"><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer me">GitHub ↗</a><a href="mailto:harrishanhui@gmail.com">Email</a><a href="/atom.xml">RSS</a></nav>
+  </footer>
+</body>
+</html>

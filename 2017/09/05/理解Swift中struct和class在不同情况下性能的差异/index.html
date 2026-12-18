@@ -1,127 +1,192 @@
-<!DOCTYPE HTML>
-<html>
+<!doctype html>
+<html lang="zh-CN">
 <head>
   <meta charset="utf-8">
-  
-  <title>理解Swift中struct和class在不同情况下性能的差异 | Harris&#39;Blog | 谨记，技术债迟早要还，宁可慢一点，也要保证高质量</title>
-
-  
-  <meta name="author" content="HarrisHan">
-  
-
-  
-  <meta name="description" content="如果你被问起Swift中struct和class有什么不同的时候你会怎么回答？我想大多数人的第一反应应该是struct是值类型class是引用类型他俩在语义上面不同。在想其他可能就是他们之间的相同点了，比方都可以用来定义类型，都可以有property，都可以有method，所以单从语法上理解他们没什">
-  
-
-  
-  
-  <meta name="keywords" content="">
-  
-
-  <meta id="viewport" name="viewport" content="width=device-width, initial-scale=1, maximum-scale=1, minimum-scale=1, user-scalable=no, minimal-ui">
-  <meta name="apple-mobile-web-app-capable" content="yes">
-  <meta name="apple-mobile-web-app-status-bar-style" content="black">
-
-  <meta property="og:title" content="理解Swift中struct和class在不同情况下性能的差异"/>
-
-  <meta property="og:site_name" content="Harris&#39;Blog"/>
-
-  
-  <meta property="og:image" content="/favicon.ico"/>
-  
-
-  <link href="/favicon.ico" rel="icon">
-  <link rel="alternate" href="/atom.xml" title="Harris&#39;Blog" type="application/atom+xml">
-  <link rel="stylesheet" href="/css/style.css?v=20260919" media="screen" type="text/css">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>理解 Swift 中 struct 和 class 在不同情况下性能的差异 — Harris Han</title>
+  <meta name="description" content="从内存分配、引用计数和方法派发三个维度，理解值类型与引用类型的真实成本。">
+  <meta name="author" content="Harris Han">
+  <link rel="canonical" href="https://harrishan.github.io/2017/09/05/理解Swift中struct和class在不同情况下性能的差异/">
+  <meta property="og:site_name" content="Harris Han">
+  <meta property="og:title" content="理解 Swift 中 struct 和 class 在不同情况下性能的差异">
+  <meta property="og:description" content="从内存分配、引用计数和方法派发三个维度，理解值类型与引用类型的真实成本。">
+  <meta property="og:url" content="https://harrishan.github.io/2017/09/05/理解Swift中struct和class在不同情况下性能的差异/">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231d1d1b'/%3E%3Cpath d='M18 17v30M46 17v30M18 32h28' stroke='%23f2eee6' stroke-width='7'/%3E%3Ccircle cx='47' cy='17' r='6' fill='%23c84a32'/%3E%3C/svg%3E">
+  <link rel="alternate" type="application/atom+xml" title="Harris Han" href="/atom.xml">
+  <link rel="stylesheet" href="/css/style.css?v=20261218">
+  <meta property="og:type" content="article">
+  <meta property="article:published_time" content="2017-09-05">
 </head>
-
-
-<body>
-<div class="blog">
-  <div class="content">
-
-    <header>
-  <div class="site-branding">
-    <h1 class="site-title">
-      <a href="/">Harris&#39;Blog</a>
-    </h1>
-    <p class="site-description">谨记，技术债迟早要还，宁可慢一点，也要保证高质量</p>
-  </div>
-  <nav class="site-navigation">
-    <ul>
-        <li><a href="/">Home</a></li>
-        <li><a href="/archives">Archives</a></li>
-        <li><a href="https://github.com/HarrisHan" target="_blank">GitHub</a></li>
-    </ul>
-  </nav>
-</header>
-
-    <main class="site-main posts-loop">
-    <article>
-
-  
-    
-    <h3 class="article-title"><span>理解Swift中struct和class在不同情况下性能的差异</span></h3>
-    
-  
-
-  <div class="article-top-meta">
-    <span class="posted-on">
-      <a href="/2017/09/05/理解Swift中struct和class在不同情况下性能的差异/" rel="bookmark">
-        <time class="entry-date published" datetime="2017-09-05T11:08:49.000Z">
-          2017-09-05
-        </time>
-      </a>
-    </span>
-  </div>
-
-
-  
-
-  <div class="article-content">
-    <div class="entry">
-      
-        <p>如果你被问起Swift中struct和class有什么不同的时候你会怎么回答？<br>我想大多数人的第一反应应该是struct是值类型class是引用类型他俩在语义上面不同。在想其他可能就是他们之间的相同点了，比方都可以用来定义类型，都可以有property，都可以有method，所以单从语法上理解他们没什么意义，其实单从语义不同这一条就可以延伸出很多，从初始化方式，内存管理，方法派发方式都是截然不同，当然这不是我们本次讨论的重点，本次主要讨论struct和class在不同情况下性能的差异</p>
+<body class="post-page">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="masthead">
+    <a class="wordmark" href="/" aria-label="Harris Han 首页">Harris Han<span class="wordmark-mark">.</span></a>
+    <nav class="primary-nav" aria-label="主导航"><a href="/">首页</a><a class="is-current" aria-current="page" href="/archives/">文章</a><a href="/aboutme/">经历</a><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer">GitHub ↗</a></nav>
+  </header>
+  <main id="main" class="shell">
+    <article class="post">
+      <header class="post-head">
+        <p class="post-meta"><time datetime="2017-09-05">2017.09.05</time><span>·</span><a href="/archives/#ngs">NGS 时期</a><span>·</span>约 14 分钟</p>
+        <h1>理解 Swift 中 struct 和 class 在不同情况下性能的差异</h1>
+        <p class="post-dek">从内存分配、引用计数和方法派发三个维度，理解值类型与引用类型的真实成本。</p>
+        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#Swift">Swift</a><a class="tag" href="/tags/#性能">性能</a></p>
+      </header>
+      <div class="prose">
+<p>如果你被问起Swift中struct和class有什么不同的时候你会怎么回答？<br>我想大多数人的第一反应应该是struct是值类型class是引用类型他俩在语义上面不同。在想其他可能就是他们之间的相同点了，比方都可以用来定义类型，都可以有property，都可以有method，所以单从语法上理解他们没什么意义，其实单从语义不同这一条就可以延伸出很多，从初始化方式，内存管理，方法派发方式都是截然不同，当然这不是我们本次讨论的重点，本次主要讨论struct和class在不同情况下性能的差异</p>
 <p>我们主要从三个性能维度来比较struct和class的性能差异</p>
 <ul>
 <li>内存分配</li>
 <li>引用计数</li>
 <li>方法派发</li>
 </ul>
-<h4 id="内存分配"><a href="#内存分配" class="headerlink" title="内存分配"></a>内存分配</h4><p>内存分配分为栈内存分配和堆内存分配两种</p>
+<h2>内存分配</h2><p>内存分配分为栈内存分配和堆内存分配两种</p>
 <p>栈内存的存储结构比较简单，你可以简单的理解为push到栈底pop出来这么简单，而要做的就是通过移动栈针来分配和销毁内存</p>
 <p>堆内存相比栈有着更为复杂的存储结构，他的分配方式你可以理解为在堆中寻找合适大小的空闲内存块来分配内存，把内存块重新插入堆来销毁内存，当然这些仅仅只是堆内存相比栈内存性能消耗大的一个方面，更重要的是堆内存支持多线程操作，相应的就要通过同步等方式保证线程的安全性。</p>
-<p>下面我们从代码角度来说一下struc和class在内存分配方面的性能差异<br><figure class="highlight objc"><table><tr><td class="gutter"><pre><div class="line">1</div><div class="line">2</div><div class="line">3</div><div class="line">4</div><div class="line">5</div><div class="line">6</div><div class="line">7</div><div class="line">8</div><div class="line">9</div></pre></td><td class="code"><pre><div class="line"><span class="keyword">struct</span> Point &#123;</div><div class="line">   var x, y: Double</div><div class="line">   func draw() &#123; ... &#125;</div><div class="line">&#125;</div><div class="line">let point1 = Point(x: <span class="number">0</span>, y: <span class="number">0</span>)</div><div class="line">var point2 = point1</div><div class="line">point2.x = <span class="number">5</span></div><div class="line"><span class="comment">// use `point1`</span></div><div class="line"><span class="comment">// use `point2`</span></div></pre></td></tr></table></figure></p>
+<p>下面我们从代码角度来说一下struc和class在内存分配方面的性能差异<br><pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">struct</span> <span class="tk-t">Point</span> {
+   <span class="tk-k">var</span> x, y: <span class="tk-t">Double</span>
+   <span class="tk-k">func</span> draw() { ... }
+}
+<span class="tk-k">let</span> point1 = <span class="tk-t">Point</span>(x: <span class="tk-n">0</span>, y: <span class="tk-n">0</span>)
+<span class="tk-k">var</span> point2 = point1
+point2.x = <span class="tk-n">5</span>
+<span class="tk-c">// use `point1`</span>
+<span class="tk-c">// use `point2`</span></code></pre></p>
 <p>定义一个struct Point 含有property x,y method draw</p>
-<p>首先在代码执行之前编译器会在栈上分配一块4个word大小的内存，分配的过程就是我在上面提到的移动栈针<br><img src="http://upload-images.jianshu.io/upload_images/572857-c9eacbed33031cbb.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>用(0,0)来初始化point1 并把point1赋值给point2，你可以理解为将value拷贝到分配好的栈内存上，因为struct是值类型所以point1和point2是两个独立的instance<br><img src="http://upload-images.jianshu.io/upload_images/572857-de4b9264532595e2.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>修改point2.x不会影响point1<br><img src="http://upload-images.jianshu.io/upload_images/572857-eb5dd317d3eaa5b0.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>最后use point1 use point2离开作用域 移动栈针，销毁栈内存</p>
-<p>接下来我们看一下class的情况<br><figure class="highlight objc"><table><tr><td class="gutter"><pre><div class="line">1</div><div class="line">2</div><div class="line">3</div><div class="line">4</div><div class="line">5</div><div class="line">6</div><div class="line">7</div><div class="line">8</div><div class="line">9</div></pre></td><td class="code"><pre><div class="line"><span class="keyword">class</span> Point &#123;</div><div class="line">   var x, y: Double</div><div class="line">   func draw() &#123; ... &#125;</div><div class="line">&#125;</div><div class="line">let point1 = Point(x: <span class="number">0</span>, y: <span class="number">0</span>)</div><div class="line">let point2 = point1</div><div class="line">point2.x = <span class="number">5</span></div><div class="line"><span class="comment">// use `point1`</span></div><div class="line"><span class="comment">// use `point2`</span></div></pre></td></tr></table></figure></p>
-<p>只是把struct换成class其他地方不变<br>首先在代码执行之前编译器会在栈上分配两个word大小的内存，不过这一次不是用来存储Point的property<br><img src="http://upload-images.jianshu.io/upload_images/572857-2cb340687fa0d513.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>代码执行初始化point1在堆上寻找合适大小的内存块分配<br><img src="http://upload-images.jianshu.io/upload_images/572857-c7f8abcab154af98.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>然后将value拷贝到堆内存存储，并在栈上存储一个指向这块堆内存的指针<br><img src="http://upload-images.jianshu.io/upload_images/572857-07034ff95efd8f3f.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>可以看到堆上分配的是4个word大小的内存块，剩余的两个蓝色格子存放的是关于class生命周期相关函数表的指针<br><code>let point2 = point1</code>执行的是引用语言，只是在point2的堆内存存储了一个指向point1堆内存的指针<br><img src="http://upload-images.jianshu.io/upload_images/572857-c3bb7c56db3707ed.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>修改point2.x也会影响到point1<br><img src="http://upload-images.jianshu.io/upload_images/572857-493e1db5e982d9fc.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>最后use point1 use point2 离开作用域，堆内存销毁（查找并把内存块重新插入到栈内存中），栈内存销毁（移动栈针）<br>当然栈内存在分配的过程中还要保证线程安全（这也是一笔很大的开销）</p>
+<p>首先在代码执行之前编译器会在栈上分配一块4个word大小的内存，分配的过程就是我在上面提到的移动栈针<br><img loading="lazy" src="https://upload-images.jianshu.io/upload_images/572857-c9eacbed33031cbb.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>用(0,0)来初始化point1 并把point1赋值给point2，你可以理解为将value拷贝到分配好的栈内存上，因为struct是值类型所以point1和point2是两个独立的instance<br><img loading="lazy" src="https://upload-images.jianshu.io/upload_images/572857-de4b9264532595e2.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>修改point2.x不会影响point1<br><img loading="lazy" src="https://upload-images.jianshu.io/upload_images/572857-eb5dd317d3eaa5b0.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>最后use point1 use point2离开作用域 移动栈针，销毁栈内存</p>
+<p>接下来我们看一下class的情况<br><pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">class</span> <span class="tk-t">Point</span> {
+   <span class="tk-k">var</span> x, y: <span class="tk-t">Double</span>
+   <span class="tk-k">func</span> draw() { ... }
+}
+<span class="tk-k">let</span> point1 = <span class="tk-t">Point</span>(x: <span class="tk-n">0</span>, y: <span class="tk-n">0</span>)
+<span class="tk-k">let</span> point2 = point1
+point2.x = <span class="tk-n">5</span>
+<span class="tk-c">// use `point1`</span>
+<span class="tk-c">// use `point2`</span></code></pre></p>
+<p>只是把struct换成class其他地方不变<br>首先在代码执行之前编译器会在栈上分配两个word大小的内存，不过这一次不是用来存储Point的property<br><img loading="lazy" src="https://upload-images.jianshu.io/upload_images/572857-2cb340687fa0d513.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>代码执行初始化point1在堆上寻找合适大小的内存块分配<br><img loading="lazy" src="https://upload-images.jianshu.io/upload_images/572857-c7f8abcab154af98.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>然后将value拷贝到堆内存存储，并在栈上存储一个指向这块堆内存的指针<br><img loading="lazy" src="https://upload-images.jianshu.io/upload_images/572857-07034ff95efd8f3f.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>可以看到堆上分配的是4个word大小的内存块，剩余的两个蓝色格子存放的是关于class生命周期相关函数表的指针<br><code>let point2 = point1</code>执行的是引用语言，只是在point2的堆内存存储了一个指向point1堆内存的指针<br><img loading="lazy" src="https://upload-images.jianshu.io/upload_images/572857-c3bb7c56db3707ed.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>修改point2.x也会影响到point1<br><img loading="lazy" src="https://upload-images.jianshu.io/upload_images/572857-493e1db5e982d9fc.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>最后use point1 use point2 离开作用域，堆内存销毁（查找并把内存块重新插入到栈内存中），栈内存销毁（移动栈针）<br>当然栈内存在分配的过程中还要保证线程安全（这也是一笔很大的开销）</p>
 <p>怎么样，是不是觉得上述情况下Point用struc表示比class表示在内存分配方面要快很多</p>
-<p>下面看一个在实际应用中的优化方案<br><figure class="highlight objc"><table><tr><td class="gutter"><pre><div class="line">1</div><div class="line">2</div><div class="line">3</div><div class="line">4</div><div class="line">5</div><div class="line">6</div><div class="line">7</div><div class="line">8</div><div class="line">9</div><div class="line">10</div><div class="line">11</div><div class="line">12</div><div class="line">13</div></pre></td><td class="code"><pre><div class="line"><span class="keyword">enum</span> Color &#123; <span class="keyword">case</span> blue, green, gray &#125;</div><div class="line"><span class="keyword">enum</span> Orientation &#123; <span class="keyword">case</span> left, right &#125;</div><div class="line"><span class="keyword">enum</span> Tail &#123; <span class="keyword">case</span> none, tail, bubble &#125;</div><div class="line"></div><div class="line">var cache = [String : <span class="built_in">UIImage</span>]()</div><div class="line"></div><div class="line">func makeBalloon(_ color: Color, orientation: Orientation, tail: Tail) -&gt; <span class="built_in">UIImage</span> &#123;</div><div class="line">let key = <span class="string">"\(color):\(orientation):\(tail)"</span></div><div class="line">   <span class="keyword">if</span> let image = cache[key] &#123;</div><div class="line">      <span class="keyword">return</span> image</div><div class="line">   &#125;</div><div class="line">   ...</div><div class="line">&#125;</div></pre></td></tr></table></figure></p>
+<p>下面看一个在实际应用中的优化方案<br><pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">enum</span> <span class="tk-t">Color</span> { <span class="tk-k">case</span> blue, green, gray }
+<span class="tk-k">enum</span> <span class="tk-t">Orientation</span> { <span class="tk-k">case</span> left, right }
+<span class="tk-k">enum</span> <span class="tk-t">Tail</span> { <span class="tk-k">case</span> none, tail, bubble }
+
+<span class="tk-k">var</span> cache = [<span class="tk-t">String</span> : <span class="tk-t">UIImage</span>]()
+
+<span class="tk-k">func</span> makeBalloon(_ color: <span class="tk-t">Color</span>, orientation: <span class="tk-t">Orientation</span>, tail: <span class="tk-t">Tail</span>) -&gt; <span class="tk-t">UIImage</span> {
+<span class="tk-k">let</span> key = <span class="tk-s">"\(color):\(orientation):\(tail)"</span>
+   <span class="tk-k">if</span> <span class="tk-k">let</span> image = cache[key] {
+      <span class="tk-k">return</span> image
+   }
+   ...
+}</code></pre></p>
 <p>这段代码的应用场景是我们常见的iMessage聊天界面气泡生产能function，三个enum表示气泡的不同情况，比方蓝色朝左带尾巴，因为用户可能经常滑动聊天列表来查看消息<code>makeBalloon</code>这个方法的调用时非常频繁的，为了避免多次生成UIImage，我们用Dictionary来充当一个cache，用不同情况下的enum序列化一个String来充当cache的key。</p>
 <p>思考一下这样写有什么问题么？<br>问题就出在key上面，用String充当key，首先在<code>类型安全</code>上面无法保证存放的一定是一个气泡的类型，因为是String所以你可以存放阿猫阿狗等等。其次String的character是存储在堆上面的，所以每次调用<code>makeBalloon</code>虽然命中cache，但仍然不停的设计堆内存分配和销毁</p>
-<p>怎么解决？<br><figure class="highlight objc"><table><tr><td class="gutter"><pre><div class="line">1</div><div class="line">2</div><div class="line">3</div><div class="line">4</div><div class="line">5</div></pre></td><td class="code"><pre><div class="line"><span class="keyword">struct</span> Attributes : Hashable &#123;</div><div class="line">   var color: Color</div><div class="line">   var orientation: Orientation</div><div class="line">   var tail: Tail</div><div class="line">&#125;</div></pre></td></tr></table></figure></p>
-<pre><code>let key = Attributes(color: color, orientation: orientation,tail: tail)
+<p>怎么解决？<br><pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">struct</span> <span class="tk-t">Attributes</span> : <span class="tk-t">Hashable</span> {
+   <span class="tk-k">var</span> color: <span class="tk-t">Color</span>
+   <span class="tk-k">var</span> orientation: <span class="tk-t">Orientation</span>
+   <span class="tk-k">var</span> tail: <span class="tk-t">Tail</span>
+}</code></pre></p>
+<pre class="code"><code class="language-">let key = <span class="tk-t">Attributes</span>(color: color, orientation: orientation,tail: tail)
 </code></pre><p>看到优化代码你应该恍然大悟，原来Swift已经为我们准备好了更好地类型struct并且他可以作为Dictionary的key，这样就不涉及任何堆内存分配销毁，并且<code>Attributes</code>可以确保<code>类型安全</code></p>
-<h5 id="引用计数"><a href="#引用计数" class="headerlink" title="引用计数"></a>引用计数</h5><p>Swift是如何知道堆内存是安全的并且可以释放了呢？答案就是引用计数，原理就是在instance内部插入一个refCount的property来管理引用计数，新增引用refCount+1，引用销毁refCount-1，refCount为0时，Swift就知道了存储instance的这块内存是安全的可以释放。</p>
+<h5 id="引用计数">引用计数</h5><p>Swift是如何知道堆内存是安全的并且可以释放了呢？答案就是引用计数，原理就是在instance内部插入一个refCount的property来管理引用计数，新增引用refCount+1，引用销毁refCount-1，refCount为0时，Swift就知道了存储instance的这块内存是安全的可以释放。</p>
 <p>引用计数方面的性能消耗当然不是加一减一那么简单，首先是一对间接调用retain和release，其次引用计数支持多线程，所以同样需要保证线程安全</p>
-<p>我们先来看下class的情况，下面是一段伪代码，旨在解释清楚引用计数的原理<br><figure class="highlight objc"><table><tr><td class="gutter"><pre><div class="line">1</div><div class="line">2</div><div class="line">3</div><div class="line">4</div><div class="line">5</div><div class="line">6</div><div class="line">7</div><div class="line">8</div><div class="line">9</div><div class="line">10</div><div class="line">11</div><div class="line">12</div><div class="line">13</div></pre></td><td class="code"><pre><div class="line"><span class="keyword">class</span> Point &#123;</div><div class="line">   var refCount: Int</div><div class="line">   var x, y: Double</div><div class="line">   func draw() &#123; ... &#125;</div><div class="line">&#125;</div><div class="line">let point1 = Point(x: <span class="number">0</span>, y: <span class="number">0</span>)</div><div class="line">let point2 = point1</div><div class="line"><span class="keyword">retain</span>(point2)</div><div class="line">point2.x = <span class="number">5</span></div><div class="line"><span class="comment">// use `point1`</span></div><div class="line">release(point1)</div><div class="line"><span class="comment">// use `point2`</span></div><div class="line">release(point2)</div></pre></td></tr></table></figure></p>
+<p>我们先来看下class的情况，下面是一段伪代码，旨在解释清楚引用计数的原理<br><pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">class</span> <span class="tk-t">Point</span> {
+   <span class="tk-k">var</span> refCount: <span class="tk-t">Int</span>
+   <span class="tk-k">var</span> x, y: <span class="tk-t">Double</span>
+   <span class="tk-k">func</span> draw() { ... }
+}
+<span class="tk-k">let</span> point1 = <span class="tk-t">Point</span>(x: <span class="tk-n">0</span>, y: <span class="tk-n">0</span>)
+<span class="tk-k">let</span> point2 = point1
+retain(point2)
+point2.x = <span class="tk-n">5</span>
+<span class="tk-c">// use `point1`</span>
+release(point1)
+<span class="tk-c">// use `point2`</span>
+release(point2)</code></pre></p>
 <p>内存分配方面不再赘述，<code>let point1 = Point(x: 0, y: 0)</code>这块内存的refCount 为1<br><code>retain(point2)</code>refCount变为2 然后use point1 离开作用域<code>release(point1)</code> refCount 减为1<code>release(point2)</code>refCount减为0 然后销毁内存</p>
 <p>从上一个内存分配的环节可知struct Point的内存分配均为栈内存分配，它不涉及任何引用计数。</p>
-<p>那如果struct中存有引用类型的property呢？<br><figure class="highlight objc"><table><tr><td class="gutter"><pre><div class="line">1</div><div class="line">2</div><div class="line">3</div><div class="line">4</div><div class="line">5</div><div class="line">6</div><div class="line">7</div><div class="line">8</div><div class="line">9</div></pre></td><td class="code"><pre><div class="line"><span class="keyword">struct</span> Label &#123;</div><div class="line">   var text: String</div><div class="line">   var font: <span class="built_in">UIFont</span></div><div class="line">   func draw() &#123; ... &#125;</div><div class="line">&#125;</div><div class="line">let label1 = Label(text: <span class="string">"Hi"</span>, font: font)</div><div class="line">let label2 = label1</div><div class="line"><span class="comment">// use `label1`</span></div><div class="line"><span class="comment">// use `label2`</span></div></pre></td></tr></table></figure></p>
-<p>上面的代码中定义了一个struct Lable 含有一个String值类型但是character存储在堆上，UIFont是一个class 存储在堆上<br><code>let label1 = Label(text: &quot;Hi&quot;, font: font)</code>初始化label1 看一下会发生什么<br><img src="http://upload-images.jianshu.io/upload_images/572857-1de117e7b1bdee5f.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br><code>let label2 = label1</code>lable1赋值给label2<br><img src="http://upload-images.jianshu.io/upload_images/572857-89c3a23d4f43bec6.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>看到了吧，一共有四次引用计数操作，也就是会有六个调用，我们看一下这个过程的伪代码<br><figure class="highlight objc"><table><tr><td class="gutter"><pre><div class="line">1</div><div class="line">2</div><div class="line">3</div><div class="line">4</div><div class="line">5</div><div class="line">6</div><div class="line">7</div><div class="line">8</div><div class="line">9</div><div class="line">10</div><div class="line">11</div><div class="line">12</div><div class="line">13</div><div class="line">14</div><div class="line">15</div></pre></td><td class="code"><pre><div class="line"><span class="keyword">struct</span> Label &#123;</div><div class="line">   var text: String</div><div class="line">   var font: <span class="built_in">UIFont</span></div><div class="line">   func draw() &#123; ... &#125;</div><div class="line">&#125;</div><div class="line">let label1 = Label(text: <span class="string">"Hi"</span>, font: font)</div><div class="line">let label2 = label1</div><div class="line"><span class="keyword">retain</span>(label2.text._storage)</div><div class="line"><span class="keyword">retain</span>(label2.font)</div><div class="line"><span class="comment">// use label1</span></div><div class="line">release(label1.text._storage)</div><div class="line">release(label1.font)</div><div class="line"><span class="comment">// use label2</span></div><div class="line">release(label2.text._storage)</div><div class="line">release(label2.font)</div></pre></td></tr></table></figure></p>
+<p>那如果struct中存有引用类型的property呢？<br><pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">struct</span> <span class="tk-t">Label</span> {
+   <span class="tk-k">var</span> text: <span class="tk-t">String</span>
+   <span class="tk-k">var</span> font: <span class="tk-t">UIFont</span>
+   <span class="tk-k">func</span> draw() { ... }
+}
+<span class="tk-k">let</span> label1 = <span class="tk-t">Label</span>(text: <span class="tk-s">"Hi"</span>, font: font)
+<span class="tk-k">let</span> label2 = label1
+<span class="tk-c">// use `label1`</span>
+<span class="tk-c">// use `label2`</span></code></pre></p>
+<p>上面的代码中定义了一个struct Lable 含有一个String值类型但是character存储在堆上，UIFont是一个class 存储在堆上<br><code>let label1 = Label(text: &quot;Hi&quot;, font: font)</code>初始化label1 看一下会发生什么<br><img loading="lazy" src="https://upload-images.jianshu.io/upload_images/572857-1de117e7b1bdee5f.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br><code>let label2 = label1</code>lable1赋值给label2<br><img loading="lazy" src="https://upload-images.jianshu.io/upload_images/572857-89c3a23d4f43bec6.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>看到了吧，一共有四次引用计数操作，也就是会有六个调用，我们看一下这个过程的伪代码<br><pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">struct</span> <span class="tk-t">Label</span> {
+   <span class="tk-k">var</span> text: <span class="tk-t">String</span>
+   <span class="tk-k">var</span> font: <span class="tk-t">UIFont</span>
+   <span class="tk-k">func</span> draw() { ... }
+}
+<span class="tk-k">let</span> label1 = <span class="tk-t">Label</span>(text: <span class="tk-s">"Hi"</span>, font: font)
+<span class="tk-k">let</span> label2 = label1
+retain(label2.text._storage)
+retain(label2.font)
+<span class="tk-c">// use label1</span>
+release(label1.text._storage)
+release(label1.font)
+<span class="tk-c">// use label2</span>
+release(label2.text._storage)
+release(label2.font)</code></pre></p>
 <p>在引用计数这个维度你想到了什么？<br>结论就是<br><code>在引用计数这个维度不包含引用属性的struct性能消耗最小，因为他不涉及引用计数，含有一个引用类型的struct性能消耗等于class，含有两个及以上引用类型property的struct在引用计数方面的性能消耗是class的整数倍</code></p>
-<p>下面看一个在实际应用中的优化方案<br><figure class="highlight objc"><table><tr><td class="gutter"><pre><div class="line">1</div><div class="line">2</div><div class="line">3</div><div class="line">4</div><div class="line">5</div><div class="line">6</div><div class="line">7</div><div class="line">8</div><div class="line">9</div><div class="line">10</div><div class="line">11</div><div class="line">12</div><div class="line">13</div></pre></td><td class="code"><pre><div class="line"><span class="keyword">struct</span> Attachment &#123;</div><div class="line">   let fileURL: URL</div><div class="line">   let uuid: String</div><div class="line">   let mineType: String</div><div class="line"></div><div class="line">  init?(fileURL: URL, uuid: String, mimeType: String) &#123;</div><div class="line">      guard mineType.isMineType</div><div class="line">      <span class="keyword">else</span> &#123; <span class="keyword">return</span> <span class="literal">nil</span> &#125;</div><div class="line"></div><div class="line">      <span class="keyword">self</span>.fileURL = fileURL</div><div class="line">      <span class="keyword">self</span>.uuid = uuid</div><div class="line">      <span class="keyword">self</span>.mineType = mimeType</div><div class="line">&#125; &#125;</div></pre></td></tr></table></figure></p>
+<p>下面看一个在实际应用中的优化方案<br><pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">struct</span> <span class="tk-t">Attachment</span> {
+   <span class="tk-k">let</span> fileURL: <span class="tk-t">URL</span>
+   <span class="tk-k">let</span> uuid: <span class="tk-t">String</span>
+   <span class="tk-k">let</span> mineType: <span class="tk-t">String</span>
+
+  <span class="tk-k">init</span>?(fileURL: <span class="tk-t">URL</span>, uuid: <span class="tk-t">String</span>, mimeType: <span class="tk-t">String</span>) {
+      <span class="tk-k">guard</span> mineType.isMineType
+      <span class="tk-k">else</span> { <span class="tk-k">return</span> <span class="tk-k">nil</span> }
+
+      <span class="tk-k">self</span>.fileURL = fileURL
+      <span class="tk-k">self</span>.uuid = uuid
+      <span class="tk-k">self</span>.mineType = mimeType
+} }</code></pre></p>
 <p>这段代码是我们给message新建的一个model，表示我们聊天时发送的文件，它含有一个URL类型的fileURL表示文件的位置，一个String类型的uuid方便我们在不同设备定位这个文件，因为不可能支持所有的文件格式，所以有一个String类型的mineType用于过滤不支持的文件格式</p>
-<p>想一下这么创建model会有什么性能上的问题或者有什么优化的方案么？<br>来看一下<code>Attachment</code>的存储情况<br><img src="http://upload-images.jianshu.io/upload_images/572857-801da8b94e334b23.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>因为URL为引用类型，String的character存储在堆上，所以Attachment在引用计数的层面消耗有点大，感觉可以优化，那怎么优化？</p>
-<p>首先uuid声明为String类型真的好么？答案是不好，一是无法在类型上限制uuid的安全性，二是涉及到引用计数，那怎么优化呢？在16年Swift Fundation中加入了UUID这个类型，是一个值类型不涉及引用计数，也能在类型安全上让我们满意，再来看一下mineType<br><figure class="highlight objc"><table><tr><td class="gutter"><pre><div class="line">1</div><div class="line">2</div><div class="line">3</div><div class="line">4</div><div class="line">5</div><div class="line">6</div><div class="line">7</div><div class="line">8</div><div class="line">9</div><div class="line">10</div><div class="line">11</div><div class="line">12</div><div class="line">13</div><div class="line">14</div></pre></td><td class="code"><pre><div class="line">extension String &#123;</div><div class="line">   var isMimeType: Bool &#123;</div><div class="line">      <span class="keyword">switch</span> <span class="keyword">self</span> &#123;</div><div class="line">      <span class="keyword">case</span> <span class="string">"image/jpeg"</span>:</div><div class="line">         <span class="keyword">return</span> <span class="literal">true</span></div><div class="line">      <span class="keyword">case</span> <span class="string">"image/png"</span>:</div><div class="line">         <span class="keyword">return</span> <span class="literal">true</span></div><div class="line">      <span class="keyword">case</span> <span class="string">"image/gif"</span>:</div><div class="line">         <span class="keyword">return</span> <span class="literal">true</span></div><div class="line">      <span class="keyword">default</span>:</div><div class="line">         <span class="keyword">return</span> <span class="literal">false</span></div><div class="line">      &#125;</div><div class="line">   &#125;</div><div class="line">&#125;</div></pre></td></tr></table></figure></p>
-<p>我们是通过给String扩展的方式来过滤我们支持的文件格式，看到这里你肯定想到了Swift为我们提供的更好的表示多种情况的抽象类型enum吧，它同为值类型，不涉及引用计数（enum在个别情况下可以作为引用类型，这里暂时不讨论）<br><figure class="highlight objc"><table><tr><td class="gutter"><pre><div class="line">1</div><div class="line">2</div><div class="line">3</div><div class="line">4</div><div class="line">5</div></pre></td><td class="code"><pre><div class="line"><span class="keyword">enum</span> MimeType : String &#123;</div><div class="line">   <span class="keyword">case</span> jpeg = <span class="string">"image/jpeg"</span></div><div class="line">   <span class="keyword">case</span> png = <span class="string">"image/png"</span></div><div class="line">   <span class="keyword">case</span> gif = <span class="string">"image/gif"</span></div><div class="line">&#125;</div></pre></td></tr></table></figure></p>
-<p>优化后的模型：<br><figure class="highlight objc"><table><tr><td class="gutter"><pre><div class="line">1</div><div class="line">2</div><div class="line">3</div><div class="line">4</div><div class="line">5</div><div class="line">6</div><div class="line">7</div><div class="line">8</div><div class="line">9</div><div class="line">10</div><div class="line">11</div></pre></td><td class="code"><pre><div class="line"><span class="keyword">struct</span> Attachment &#123;</div><div class="line">   let fileURL: URL</div><div class="line">   let uuid: UUID</div><div class="line">   let mimeType: MimeType</div><div class="line">   init?(fileURL: URL, uuid: UUID, mimeType: String) &#123;</div><div class="line">      guard let mimeType = MimeType(rawValue: mimeType)</div><div class="line">      <span class="keyword">else</span> &#123; <span class="keyword">return</span> <span class="literal">nil</span> &#125;</div><div class="line">      <span class="keyword">self</span>.fileURL = fileURL</div><div class="line">      <span class="keyword">self</span>.uuid = uuid</div><div class="line">      <span class="keyword">self</span>.mimeType = mimeType</div><div class="line">&#125; &#125;</div></pre></td></tr></table></figure></p>
-<p><img src="http://upload-images.jianshu.io/upload_images/572857-81af8993d0ed6801.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>优化后的model在达到了最佳状态，看完这个例子后不妨瞅瞅自己写过的代码，是否也有这种可以优化的地方</p>
-<h4 id="方法派发"><a href="#方法派发" class="headerlink" title="方法派发"></a>方法派发</h4><p>静态派发<br>编译器将函数地址直接编码在汇编中，调用的时候根据地址直接跳转到实现，编译器可以进行内联等优化（struct都是静态派发）</p>
+<p>想一下这么创建model会有什么性能上的问题或者有什么优化的方案么？<br>来看一下<code>Attachment</code>的存储情况<br><img loading="lazy" src="https://upload-images.jianshu.io/upload_images/572857-801da8b94e334b23.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>因为URL为引用类型，String的character存储在堆上，所以Attachment在引用计数的层面消耗有点大，感觉可以优化，那怎么优化？</p>
+<p>首先uuid声明为String类型真的好么？答案是不好，一是无法在类型上限制uuid的安全性，二是涉及到引用计数，那怎么优化呢？在16年Swift Fundation中加入了UUID这个类型，是一个值类型不涉及引用计数，也能在类型安全上让我们满意，再来看一下mineType<br><pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">extension</span> <span class="tk-t">String</span> {
+   <span class="tk-k">var</span> isMimeType: <span class="tk-t">Bool</span> {
+      <span class="tk-k">switch</span> <span class="tk-k">self</span> {
+      <span class="tk-k">case</span> <span class="tk-s">"image/jpeg"</span>:
+         <span class="tk-k">return</span> <span class="tk-k">true</span>
+      <span class="tk-k">case</span> <span class="tk-s">"image/png"</span>:
+         <span class="tk-k">return</span> <span class="tk-k">true</span>
+      <span class="tk-k">case</span> <span class="tk-s">"image/gif"</span>:
+         <span class="tk-k">return</span> <span class="tk-k">true</span>
+      <span class="tk-k">default</span>:
+         <span class="tk-k">return</span> <span class="tk-k">false</span>
+      }
+   }
+}</code></pre></p>
+<p>我们是通过给String扩展的方式来过滤我们支持的文件格式，看到这里你肯定想到了Swift为我们提供的更好的表示多种情况的抽象类型enum吧，它同为值类型，不涉及引用计数（enum在个别情况下可以作为引用类型，这里暂时不讨论）<br><pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">enum</span> <span class="tk-t">MimeType</span> : <span class="tk-t">String</span> {
+   <span class="tk-k">case</span> jpeg = <span class="tk-s">"image/jpeg"</span>
+   <span class="tk-k">case</span> png = <span class="tk-s">"image/png"</span>
+   <span class="tk-k">case</span> gif = <span class="tk-s">"image/gif"</span>
+}</code></pre></p>
+<p>优化后的模型：<br><pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">struct</span> <span class="tk-t">Attachment</span> {
+   <span class="tk-k">let</span> fileURL: <span class="tk-t">URL</span>
+   <span class="tk-k">let</span> uuid: <span class="tk-t">UUID</span>
+   <span class="tk-k">let</span> mimeType: <span class="tk-t">MimeType</span>
+   <span class="tk-k">init</span>?(fileURL: <span class="tk-t">URL</span>, uuid: <span class="tk-t">UUID</span>, mimeType: <span class="tk-t">String</span>) {
+      <span class="tk-k">guard</span> <span class="tk-k">let</span> mimeType = <span class="tk-t">MimeType</span>(rawValue: mimeType)
+      <span class="tk-k">else</span> { <span class="tk-k">return</span> <span class="tk-k">nil</span> }
+      <span class="tk-k">self</span>.fileURL = fileURL
+      <span class="tk-k">self</span>.uuid = uuid
+      <span class="tk-k">self</span>.mimeType = mimeType
+} }</code></pre></p>
+<p><img loading="lazy" src="https://upload-images.jianshu.io/upload_images/572857-81af8993d0ed6801.png?imageMogr2/auto-orient/strip%7CimageView2/2/w/1240" alt=""><br>优化后的model在达到了最佳状态，看完这个例子后不妨瞅瞅自己写过的代码，是否也有这种可以优化的地方</p>
+<h2>方法派发</h2><p>静态派发<br>编译器将函数地址直接编码在汇编中，调用的时候根据地址直接跳转到实现，编译器可以进行内联等优化（struct都是静态派发）</p>
 <p>动态派发<br>运行时查找函数表，找到后再跳转到实现，当然，动态派发仅仅多一个一个查表环节并不是他慢的原因，真正的原因是他阻止了编译器可以进行的内联等优化手段（class派发情况比较特殊，这里我们只讨论动态派发的情况）</p>
 <p>看一个内联优化的例子</p>
-<figure class="highlight objc"><table><tr><td class="gutter"><pre><div class="line">1</div><div class="line">2</div><div class="line">3</div><div class="line">4</div><div class="line">5</div><div class="line">6</div><div class="line">7</div><div class="line">8</div><div class="line">9</div><div class="line">10</div></pre></td><td class="code"><pre><div class="line"><span class="keyword">struct</span> Point &#123;</div><div class="line">   var x, y: Double</div><div class="line">   func draw() &#123;</div><div class="line">      <span class="comment">// Point.draw implementation</span></div><div class="line">&#125; &#125;</div><div class="line">func drawAPoint(_ param: Point) &#123;</div><div class="line">   param.draw()</div><div class="line">&#125;</div><div class="line">let point = Point(x: <span class="number">0</span>, y: <span class="number">0</span>)</div><div class="line">drawAPoint(point)</div></pre></td></tr></table></figure>
+<pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">struct</span> <span class="tk-t">Point</span> {
+   <span class="tk-k">var</span> x, y: <span class="tk-t">Double</span>
+   <span class="tk-k">func</span> draw() {
+      <span class="tk-c">// Point.draw implementation</span>
+} }
+<span class="tk-k">func</span> drawAPoint(_ param: <span class="tk-t">Point</span>) {
+   param.draw()
+}
+<span class="tk-k">let</span> point = <span class="tk-t">Point</span>(x: <span class="tk-n">0</span>, y: <span class="tk-n">0</span>)
+drawAPoint(point)</code></pre>
 <p>这段代码要发生这几个调用，</p>
 <ol>
 <li><p><code>drawAPoint(point)</code></p>
@@ -144,41 +209,15 @@
 </ol>
 <p>看到了吧。通过编译器的优化可以省略掉两步调用，直接跳转到函数的实现，理解了静态派发快的原因了吧</p>
 <p>如果是把上述情况换为class，那编译器就无法进行内联优化，从方法派发这个维度来说struct的静态派发更胜一筹</p>
-<p><a href="https://developer.apple.com/videos/play/wwdc2016/416/" target="_blank" rel="external">资料参考2016WWDC416</a></p>
-
-      
-    </div>
-
-  </div>
-
-  <div class="article-footer">
-    <div class="article-meta pull-left">
-
-    
-
-    
-
-    </div>
-
-    
-  </div>
-</article>
-
-
-    </main>
-
-    <footer class="site-footer">
-  <p class="site-info">
-    Proudly powered by <a href="https://hexo.io/" target="_blank">Hexo</a> and
-    Theme by <a href="https://github.com/CodeDaraW/Hacker" target="_blank">Hacker</a>
-    </br>
-    
-    &copy; 2017 HarrisHan
-    
-  </p>
-</footer>
-    
-  </div>
-</div>
+<p><a href="https://developer.apple.com/videos/play/wwdc2016/416/" target="_blank" rel="noreferrer">资料参考2016WWDC416</a></p>
+      </div>
+    </article>
+    <nav class="pager" aria-label="上一篇 / 下一篇"><a class="pager-prev" href="/2017/06/28/如何自己实现值类型的Copy-On-Write/"><span>← 更早</span>如何自己实现值类型的 Copy-On-Write</a><a class="pager-next" href="/2018/05/18/fastlane-jenkins-ios-cd/"><span>更新 →</span>用 Fastlane + Jenkins 给移动团队搭持续交付</a></nav>
+  </main>
+  <footer class="site-foot">
+    <p class="site-foot-name">Harris Han</p>
+    <p class="site-foot-tag">iOS, smart contracts &amp; on-chain payments.</p>
+    <nav class="site-foot-links" aria-label="联系方式"><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer me">GitHub ↗</a><a href="mailto:harrishanhui@gmail.com">Email</a><a href="/atom.xml">RSS</a></nav>
+  </footer>
 </body>
 </html>

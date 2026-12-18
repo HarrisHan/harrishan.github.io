@@ -1,0 +1,113 @@
+<!--
+{"title": "App 里的链上交易状态追踪：nonce、替换加速、确认数与重组", "date": "2024-03-08", "slug": "onchain-tx-status-tracking", "tags": ["Web3", "iOS", "Ethereum"], "summary": "钱包发出 EVM 交易后，如何管理 nonce、处理加速取消、判断确认与重组，并展示给用户。"}
+-->
+<p>钱包里"发送"按钮按下去之后，真正麻烦的事情才开始。交易广播出去不等于成功，它可能在内存池里挂很久，可能被用户加速替换掉，可能失败，极少数情况下已经打包的区块还会被重组掉。用户只关心一件事：我的钱到底转出去没有。这篇整理我们在 App 里做 EVM 交易状态追踪的设计，以以太坊为例，其他 EVM 链原理相同，只是参数不同。</p>
+
+<h2>先把状态机画出来</h2>
+<p>我们在本地给每笔交易维护一个状态，而不是每次打开页面都现查：</p>
+<ul>
+<li><strong>pending</strong>：已广播，节点返回了 hash，但还没有回执；</li>
+<li><strong>replaced</strong>：同一个 nonce 被另一笔交易（加速或取消）上链了，这笔永远不会上链；</li>
+<li><strong>included</strong>：拿到了回执，<code>status = 1</code>，但确认数还不够；</li>
+<li><strong>failed</strong>：拿到了回执但 <code>status = 0</code>，执行回滚了，gas 照样扣；</li>
+<li><strong>confirmed</strong>：确认数达到阈值，或所在区块已经 finalized；</li>
+<li><strong>dropped</strong>：长时间查不到交易，且该 nonce 也没被任何交易占用，节点把它从内存池丢了。</li>
+</ul>
+<p>关键在于 replaced 和 dropped 不能靠"查不到交易"来判断，必须结合 nonce。</p>
+
+<h2>nonce 管理</h2>
+<p>以太坊账户的交易必须按 nonce 严格递增执行，nonce 有空洞时后面的交易全部卡住。常见的做法是 <code>eth_getTransactionCount(address, "pending")</code> 取下一个 nonce，但它有两个问题：不同 RPC 节点的内存池不一致，"pending" 视图不可靠；用户快速连发两笔时，第二笔查询时第一笔可能还没进节点的内存池，导致两笔拿到同一个 nonce。</p>
+<p>我们的做法是本地维护一个 nonce 分配器，以链上 <code>latest</code> 的 nonce 为下限，和本地已发出但未确认的最大 nonce 取较大值：</p>
+<pre><code class="language-swift">actor NonceManager {
+    private var localNext: [String: UInt64] = [:]   // key: chainId:address
+    private let rpc: RPCClient
+
+    init(rpc: RPCClient) { self.rpc = rpc }
+
+    func next(chainId: Int, address: String) async throws -&gt; UInt64 {
+        let key = "\(chainId):\(address.lowercased())"
+        let onChain = try await rpc.transactionCount(address, block: "latest")
+        let candidate = max(onChain, localNext[key] ?? 0)
+        localNext[key] = candidate + 1
+        return candidate
+    }
+
+    /// 广播失败（节点明确拒绝）时回退，避免留下空洞
+    func release(chainId: Int, address: String, nonce: UInt64) {
+        let key = "\(chainId):\(address.lowercased())"
+        if localNext[key] == nonce + 1 { localNext[key] = nonce }
+    }
+}</code></pre>
+<p>用 <code>actor</code> 保证并发调用时串行分配。注意 <code>release</code> 只在节点明确返回错误（比如余额不足、gas 太低）时调用；如果是网络超时，交易可能已经广播出去了，这时不能回退，要按 pending 处理并用 hash 去查。</p>
+
+<h2>加速和取消</h2>
+<p>用户觉得交易太慢时，可以用同一个 nonce 发一笔 gas 更高的交易把原交易替换掉：</p>
+<ul>
+<li><strong>加速</strong>：内容不变，提高费用；</li>
+<li><strong>取消</strong>：向自己转 0，data 为空，提高费用。成功后原交易作废，但这笔取消交易本身也要付 gas。</li>
+</ul>
+<p>节点接受替换有门槛。以 Geth 的默认策略为例，替换交易的费用至少要比原交易高 10%，而在 EIP-1559 交易里，<code>maxFeePerGas</code> 和 <code>maxPriorityFeePerGas</code> 两项都要满足。只提高其中一项会被拒绝，报 "replacement transaction underpriced"。我们在客户端取原值的 1.1 倍再向上取整，同时和当前网络建议值比较取较大者：</p>
+<pre><code class="language-swift">struct FeeParams {
+    var maxFeePerGas: BigUInt
+    var maxPriorityFeePerGas: BigUInt
+}
+
+func bumpedFees(original: FeeParams, suggested: FeeParams) -&gt; FeeParams {
+    func bump(_ v: BigUInt) -&gt; BigUInt { (v * 110 + 99) / 100 }   // 向上取整的 +10%
+    let priority = max(bump(original.maxPriorityFeePerGas), suggested.maxPriorityFeePerGas)
+    var maxFee = max(bump(original.maxFeePerGas), suggested.maxFeePerGas)
+    if maxFee &lt; priority { maxFee = priority }    // 协议要求 maxFee &gt;= priority
+    return FeeParams(maxFeePerGas: maxFee, maxPriorityFeePerGas: priority)
+}</code></pre>
+<p>替换之后，本地同一个 nonce 下会挂着两笔或更多交易，它们之中最终只有一笔会上链。追踪时要把它们当成一组：任意一笔拿到回执，其余都标为 replaced。</p>
+
+<h2>轮询、确认数与重组</h2>
+<p>追踪逻辑放在一个轮询任务里，按新区块的节奏（以太坊大约 12 秒一个 slot）去查本地所有未终结的交易：</p>
+<pre><code class="language-swift">func refresh(_ group: NonceGroup, head: UInt64, finalized: UInt64) async throws -&gt; TxState {
+    // 1. 组内任意一笔有回执，就以它为准
+    for tx in group.transactions {
+        guard let receipt = try await rpc.receipt(tx.hash) else { continue }
+        if receipt.status == 0 { return .failed(hash: tx.hash) }
+        let confirmations = head &gt;= receipt.blockNumber ? head - receipt.blockNumber + 1 : 0
+        if receipt.blockNumber &lt;= finalized || confirmations &gt;= requiredConfirmations {
+            return .confirmed(hash: tx.hash)
+        }
+        return .included(hash: tx.hash, confirmations: confirmations)
+    }
+    // 2. 都没有回执：看这个 nonce 是否已被占用
+    let onChainNonce = try await rpc.transactionCount(group.address, block: "latest")
+    if onChainNonce &gt; group.nonce {
+        // nonce 已被消耗，但不是我们已知的任何一笔：被外部交易替换（比如另一个钱包）
+        return .replaced
+    }
+    // 3. nonce 未被占用且所有 hash 都查不到，持续一段时间后判为 dropped
+    var allMissing = true
+    for tx in group.transactions {
+        if try await rpc.transaction(tx.hash) != nil {
+            allMissing = false
+            break
+        }
+    }
+    return allMissing &amp;&amp; group.age &gt; dropTimeout ? .dropped : .pending
+}</code></pre>
+<p>关于重组：以太坊合并到 PoS 之后，可以用 <code>eth_getBlockByNumber("finalized", false)</code> 拿到最近的 finalized 区块，一般落后最新区块两个 epoch，也就是 64 个 slot，十几分钟。在 finalized 之前，区块理论上仍可能被重组，只是概率很低。我们的策略是：</p>
+<ul>
+<li>included 状态的交易每次轮询都重新拿回执，如果回执消失或 <code>blockHash</code> 变了，说明发生了重组，退回 pending 重新追踪；</li>
+<li>对普通转账，达到一个较小的确认数就给用户显示"已完成"；对大额或者后续流程依赖它的操作，等到 finalized 才算最终状态；</li>
+<li>不同链的阈值分开配置。一些侧链和 L2 的最终性模型和以太坊主网不同，不能套用同一个数字。</li>
+</ul>
+<p>轮询的成本要控制：App 在前台且有未完成交易时才轮询，回到后台就停，回到前台再补一次查询。不要为每笔交易单独开一个定时器，统一一个循环批量查。</p>
+
+<h2>用户侧怎么展示</h2>
+<p>链上状态有六种，但用户能理解的只有三四种。我们的映射是：</p>
+<ul>
+<li>pending 显示"处理中"，附预估等待时间，超过一定时长后出现"加速"和"取消"按钮；</li>
+<li>included 和 confirmed 对普通用户都显示"已完成"，详情页里再展示确认数；</li>
+<li>failed 显示"失败"，并说明 gas 已扣除。这一点很多用户不理解，文案要直白；</li>
+<li>replaced 时，如果是被我们自己的加速交易替换，列表里只保留最终上链的那一笔，用户看到的是一笔交易而不是两笔；如果是取消成功，显示"已取消"；</li>
+<li>dropped 显示"未上链"，余额不受影响，允许重新发送。</li>
+</ul>
+<p>另外，余额展示要扣掉 pending 交易的金额和最大 gas 预估，否则用户会在第一笔还没确认时用同一笔钱再发一次，第二笔要么被节点拒绝，要么上链后因余额不足而失败。</p>
+
+<h2>小结</h2>
+<p>交易追踪的核心是以 nonce 为单位而不是以 hash 为单位思考问题：一个 nonce 最终只对应一笔上链交易，加速、取消、外部替换、丢弃都是围绕它展开的。在这个基础上，确认数和 finalized 解决"什么时候能信"，重组检查解决"信了之后会不会变"，最后再把这些状态收敛成用户能看懂的几个词。</p>

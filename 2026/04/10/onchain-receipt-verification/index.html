@@ -1,0 +1,156 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>链上到账核验：事件日志里到底该信哪些字段 — Harris Han</title>
+  <meta name="description" content="到账核验该校验哪些字段：合约地址白名单、topic0 与 topics 数量、确认数和幂等键，防伪造代币与假到账。">
+  <meta name="author" content="Harris Han">
+  <link rel="canonical" href="https://harrishan.github.io/2026/04/10/onchain-receipt-verification/">
+  <meta property="og:site_name" content="Harris Han">
+  <meta property="og:title" content="链上到账核验：事件日志里到底该信哪些字段">
+  <meta property="og:description" content="到账核验该校验哪些字段：合约地址白名单、topic0 与 topics 数量、确认数和幂等键，防伪造代币与假到账。">
+  <meta property="og:url" content="https://harrishan.github.io/2026/04/10/onchain-receipt-verification/">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231d1d1b'/%3E%3Cpath d='M18 17v30M46 17v30M18 32h28' stroke='%23f2eee6' stroke-width='7'/%3E%3Ccircle cx='47' cy='17' r='6' fill='%23c84a32'/%3E%3C/svg%3E">
+  <link rel="alternate" type="application/atom+xml" title="Harris Han" href="/atom.xml">
+  <link rel="stylesheet" href="/css/style.css?v=20261218">
+  <meta property="og:type" content="article">
+  <meta property="article:published_time" content="2026-04-10">
+</head>
+<body class="post-page">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="masthead">
+    <a class="wordmark" href="/" aria-label="Harris Han 首页">Harris Han<span class="wordmark-mark">.</span></a>
+    <nav class="primary-nav" aria-label="主导航"><a href="/">首页</a><a class="is-current" aria-current="page" href="/archives/">文章</a><a href="/aboutme/">经历</a><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer">GitHub ↗</a></nav>
+  </header>
+  <main id="main" class="shell">
+    <article class="post">
+      <header class="post-head">
+        <p class="post-meta"><time datetime="2026-04-10">2026.04.10</time><span>·</span><a href="/archives/#dcs">DCS Card Centre 时期</a><span>·</span>约 13 分钟</p>
+        <h1>链上到账核验：事件日志里到底该信哪些字段</h1>
+        <p class="post-dek">到账核验该校验哪些字段：合约地址白名单、topic0 与 topics 数量、确认数和幂等键，防伪造代币与假到账。</p>
+        <p class="post-tags"><a class="tag" href="/tags/#Web3">Web3</a><a class="tag" href="/tags/#Java">Java</a><a class="tag" href="/tags/#安全">安全</a></p>
+      </header>
+      <div class="prose">
+<p>收款系统里最核心的一句代码是"这笔钱到了"。它一旦判断错，后果就是直接发货、直接给商户结算，钱却没有真正进来。链上数据看起来公开透明、不可篡改，但"数据是真的"和"数据表达的是你以为的意思"是两回事。任何人都可以部署一个合约，发出一条和 USDT 转账长得一模一样的事件。</p>
+<p>这篇把我们在 EVM 链上做到账核验时总结的规则写下来，最后也简单提一下 Solana。核心思路只有一句：<strong>只信你自己验证过的字段，并且每一个字段都要和白名单比对。</strong></p>
+
+<h2>一条 Transfer 事件长什么样</h2>
+<p>ERC-20 的转账事件定义是 <code>Transfer(address indexed from, address indexed to, uint256 value)</code>。在交易回执里它是一条 log：</p>
+<ul>
+<li><code>address</code>：发出这条事件的合约地址；</li>
+<li><code>topics[0]</code>：事件签名的 keccak256，Transfer 固定为 <code>0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef</code>；</li>
+<li><code>topics[1]</code>、<code>topics[2]</code>：左侧补零到 32 字节的 from 和 to；</li>
+<li><code>data</code>：32 字节的 value。</li>
+</ul>
+<p>这里面真正由 EVM 保证、别人伪造不了的，只有 <code>address</code>：一条 log 的 address 一定是执行 LOG 指令的那个合约。topics 和 data 都是合约自己想写什么就写什么。一个恶意合约完全可以在 topics 里写上你的收款地址、在 data 里写一个很大的数，发出一条 topic0 和真 USDT 一模一样的事件。</p>
+
+<h2>必须逐项校验的字段</h2>
+<h3>1. 交易状态</h3>
+<p><code>receipt.status</code> 必须是 1。失败的交易不会有 log 留下，但有些节点或索引服务在返回数据时会混入失败交易，自己再判断一次成本很低。</p>
+<h3>2. 合约地址是白名单里的代币</h3>
+<p>这是防伪造代币最关键的一步。按 (chainId, 合约地址) 维护一张代币白名单，log 的 address 不在表里就直接忽略。<strong>绝对不能用代币的 symbol 或 name 做判断</strong>，那是合约自己返回的字符串，谁都可以叫"USDT"。同理，同一个代币在不同链上地址不同，表的主键必须带 chainId。</p>
+<h3>3. topic0 和 topics 数量</h3>
+<p>topic0 必须等于 Transfer 的签名哈希。同时 topics 长度必须是 3。ERC-721 的 Transfer 事件签名和 ERC-20 完全一样，topic0 相同，区别在于 tokenId 也是 indexed，所以有 4 个 topics、data 为空。只看 topic0 会把一个 NFT 转账当成代币转账，tokenId 被当成金额。</p>
+<h3>4. to 地址和金额</h3>
+<p>to 从 <code>topics[2]</code> 取后 20 字节，和我们分配给订单的收款地址比对，大小写统一。data 必须正好 32 字节再解析成 uint256，并且金额必须大于 0。金额要按白名单里记录的 decimals 换算，decimals 同样不要每次去链上读，上线代币时核对一次存表。</p>
+<h3>5. log 没有被移除</h3>
+<p>通过订阅拿到的 log 在发生重组时会以 <code>removed: true</code> 再推送一次。处理逻辑必须认得这个字段，否则会把一条已经不存在的转账记为到账。</p>
+<p>把上面几条合起来，用 web3j 写出来是这样的：</p>
+<pre class="code"><span class="code-lang">java</span><code class="language-java"><span class="tk-k">private</span> <span class="tk-k">static</span> <span class="tk-k">final</span> <span class="tk-t">String</span> <span class="tk-t">TRANSFER_TOPIC</span> =
+        <span class="tk-s">"0xddf252ad1be2c89b69c2b068fc378daa952ba7f163c4a11628f55a4df523b3ef"</span>;
+
+<span class="tk-k">public</span> <span class="tk-t">List</span>&lt;<span class="tk-t">Deposit</span>&gt; extractDeposits(long chainId, <span class="tk-t">TransactionReceipt</span> receipt) {
+    <span class="tk-t">List</span>&lt;<span class="tk-t">Deposit</span>&gt; result = <span class="tk-k">new</span> <span class="tk-t">ArrayList</span>&lt;&gt;();
+    <span class="tk-k">if</span> (!<span class="tk-s">"0x1"</span>.equals(receipt.getStatus())) {
+        <span class="tk-k">return</span> result;
+    }
+    <span class="tk-k">for</span> (<span class="tk-t">Log</span> log : receipt.getLogs()) {
+        <span class="tk-k">if</span> (log.isRemoved()) <span class="tk-k">continue</span>;
+
+        <span class="tk-t">TokenConfig</span> token = tokenWhitelist.find(chainId, log.getAddress()); <span class="tk-c">// 地址统一转小写后查</span>
+        <span class="tk-k">if</span> (token == <span class="tk-k">null</span>) <span class="tk-k">continue</span>;                                       <span class="tk-c">// 不在白名单：伪造或无关代币</span>
+
+        <span class="tk-t">List</span>&lt;<span class="tk-t">String</span>&gt; topics = log.getTopics();
+        <span class="tk-k">if</span> (topics.size() != <span class="tk-n">3</span>) <span class="tk-k">continue</span>;                                  <span class="tk-c">// 排除 ERC-721 等</span>
+        <span class="tk-k">if</span> (!<span class="tk-t">TRANSFER_TOPIC</span>.equalsIgnoreCase(topics.get(<span class="tk-n">0</span>))) <span class="tk-k">continue</span>;
+
+        <span class="tk-t">String</span> data = <span class="tk-t">Numeric</span>.cleanHexPrefix(log.getData());
+        <span class="tk-k">if</span> (data.length() != <span class="tk-n">64</span>) <span class="tk-k">continue</span>;                                 <span class="tk-c">// value 必须正好 32 字节</span>
+
+        <span class="tk-t">String</span> to = <span class="tk-s">"0x"</span> + topics.get(<span class="tk-n">2</span>).substring(<span class="tk-n">26</span>).toLowerCase();
+        <span class="tk-k">if</span> (!receivingAddresses.contains(chainId, to)) <span class="tk-k">continue</span>;
+
+        <span class="tk-t">BigInteger</span> raw = <span class="tk-k">new</span> <span class="tk-t">BigInteger</span>(data, <span class="tk-n">16</span>);
+        <span class="tk-k">if</span> (raw.signum() == <span class="tk-n">0</span>) <span class="tk-k">continue</span>;                                   <span class="tk-c">// 零金额转账：地址投毒常见手法</span>
+        result.add(<span class="tk-k">new</span> <span class="tk-t">Deposit</span>(chainId, receipt.getTransactionHash(),
+                log.getLogIndex().longValue(), token, to, raw,
+                receipt.getBlockNumber().longValue()));
+    }
+    <span class="tk-k">return</span> result;
+}
+</code></pre>
+
+<h2>白名单代币发出的事件，也不全是真金白银</h2>
+<p>合约地址在白名单里，只能说明这条事件确实是 USDT 合约发的，不代表有人真的给你付了钱。最典型的是零金额转账：很多代币的 <code>transferFrom</code> 在金额为 0 时不检查 allowance，任何人都可以调用 <code>transferFrom(某个地址, 你的收款地址, 0)</code>，让真 USDT 合约发出一条 to 是你、from 是任意地址的 Transfer。地址投毒攻击就是这么在别人的转账记录里塞假记录的。对收款系统来说，这类事件金额为 0，按订单金额比对自然会被挡掉，但如果有人把"from 是谁"当成付款人身份的依据，就会被骗。所以 from 字段只能当参考信息，付款人身份要靠订单本身（比如分配给这笔订单的独立收款地址），而不是靠事件里的 from。</p>
+<p>另外两类代币我一般不放进白名单：转账收手续费的代币，事件里的 value 和实际到账余额可能不一致；余额会自动变化的 rebase 代币，事件根本反映不了余额。真要支持，就得改成按收款地址余额差来记账。</p>
+
+<h2>不要信的东西</h2>
+<ul>
+<li><strong>交易的 to 和 input。</strong>很多人会去解析交易 calldata，看是不是调用了 USDT 的 <code>transfer(to, amount)</code>。问题是钱可能经过路由合约、多签、聚合器转进来，交易的 to 根本不是代币合约；反过来，calldata 里写了 transfer 不代表执行成功，也不代表金额就是那个数。以事件为准，并且只信白名单合约发出的事件。</li>
+<li><strong>用户提交的 txHash。</strong>有的流程让用户付款后提交交易哈希。这个哈希只能当作"去哪查"的线索，查到之后仍然要走完上面全部校验，并且要确认 to 是这个订单的地址、金额匹配。</li>
+<li><strong>第三方浏览器或索引服务的"已确认"状态。</strong>可以用来辅助，但最终判断要基于自己可控的节点数据，最好有两个独立的 RPC 来源交叉核对。</li>
+</ul>
+
+<h2>确认数与重组</h2>
+<p>一个块被打包不代表它不会被回滚。确认数怎么设要看链：以太坊主网可以直接查 <code>finalized</code> 标签的块高，块号不超过它的就是最终确定的，大约要十几分钟；对时效要求高的小额订单，可以在 safe 或者若干个确认之后先标记"已到账待最终确认"，最终确认后再结算。其他链的出块和最终性机制各不相同，不能照搬一个数字。</p>
+<p>我们的做法是每条链单独配置，扫块时只处理"最新块高减确认数"之前的块：</p>
+<pre class="code"><span class="code-lang">java</span><code class="language-java">long safeHead(long chainId) <span class="tk-k">throws</span> <span class="tk-t">IOException</span> {
+    <span class="tk-t">ChainConfig</span> cfg = chainConfigs.get(chainId);
+    <span class="tk-k">if</span> (cfg.useFinalizedTag()) {
+        <span class="tk-t">EthBlock</span>.<span class="tk-t">Block</span> b = web3(chainId)
+                .ethGetBlockByNumber(<span class="tk-t">DefaultBlockParameterName</span>.<span class="tk-t">FINALIZED</span>, <span class="tk-k">false</span>)
+                .send().getBlock();
+        <span class="tk-k">return</span> b.getNumber().longValue();
+    }
+    long latest = web3(chainId).ethBlockNumber().send().getBlockNumber().longValue();
+    <span class="tk-k">return</span> latest - cfg.confirmations();
+}
+</code></pre>
+<p>即使等了确认数，入账之后也要保留一个回查任务：在结算前用块号和块哈希再查一次，块哈希变了说明发生了重组，需要重新核验。</p>
+
+<h2>幂等：一条 log 只能入账一次</h2>
+<p>假到账的另一种形式是"真钱被记了两次"。比如扫块任务和用户主动提交哈希两条路径同时处理了同一笔转账，或者重试任务把同一条 log 又处理了一遍。我们的规则是：入账的唯一键是 <code>(chain_id, tx_hash, log_index)</code>，数据库层面加唯一索引，而不是在代码里先查后插。一笔交易里可能有多条转给我们的 Transfer（比如批量付款），每条 log 是独立的一笔，按 log_index 区分，不能按 txHash 去重，也不能把它们简单合并。</p>
+<pre class="code"><span class="code-lang">sql</span><code class="language-sql"><span class="tk-t">CREATE</span> <span class="tk-t">TABLE</span> chain_deposit (
+    id           <span class="tk-t">BIGINT</span> <span class="tk-t">PRIMARY</span> <span class="tk-t">KEY</span> <span class="tk-t">AUTO_INCREMENT</span>,
+    chain_id     <span class="tk-t">BIGINT</span>       <span class="tk-t">NOT</span> <span class="tk-t">NULL</span>,
+    tx_hash      <span class="tk-t">VARCHAR</span>(<span class="tk-n">66</span>)  <span class="tk-t">NOT</span> <span class="tk-t">NULL</span>,
+    log_index    <span class="tk-t">INT</span>          <span class="tk-t">NOT</span> <span class="tk-t">NULL</span>,
+    token        <span class="tk-t">VARCHAR</span>(<span class="tk-n">42</span>)  <span class="tk-t">NOT</span> <span class="tk-t">NULL</span>,
+    to_address   <span class="tk-t">VARCHAR</span>(<span class="tk-n">42</span>)  <span class="tk-t">NOT</span> <span class="tk-t">NULL</span>,
+    amount_raw   <span class="tk-t">DECIMAL</span>(<span class="tk-n">78</span>,<span class="tk-n">0</span>) <span class="tk-t">NOT</span> <span class="tk-t">NULL</span>,
+    block_number <span class="tk-t">BIGINT</span>       <span class="tk-t">NOT</span> <span class="tk-t">NULL</span>,
+    block_hash   <span class="tk-t">VARCHAR</span>(<span class="tk-n">66</span>)  <span class="tk-t">NOT</span> <span class="tk-t">NULL</span>,
+    status       <span class="tk-t">VARCHAR</span>(<span class="tk-n">16</span>)  <span class="tk-t">NOT</span> <span class="tk-t">NULL</span>,
+    <span class="tk-t">UNIQUE</span> <span class="tk-t">KEY</span> uk_chain_tx_log (chain_id, tx_hash, log_index)
+);
+</code></pre>
+<p>一条入账记录绑定到哪个订单，也要是一次性的原子操作，比如 <code>UPDATE ... SET order_id = ? WHERE id = ? AND order_id IS NULL</code>，看影响行数判断是否认领成功。</p>
+
+<h2>其他链简单说两句</h2>
+<p>原生币（ETH、BNB）的转账没有事件：用户直接转账可以看交易本身的 to 和 value，但经过合约内部转出的原生币只能通过 trace 拿到。如果要支持，最好让付款经过自己的合约并由合约发事件，而不是依赖 trace。</p>
+<p>Solana 的思路是一样的，只是字段换了：SPL 代币转账要看交易元数据里的 <code>preTokenBalances</code> 和 <code>postTokenBalances</code>，按 mint 地址和 owner 过滤，算余额差。<strong>mint 地址必须在白名单里</strong>，这就相当于 EVM 的合约地址校验；owner 要是我们的收款地址，而不能只看 token account。也有人去解析 instruction 里的 amount，那条路和解析 EVM calldata 一样，容易漏掉各种变体。</p>
+
+<h2>小结</h2>
+<p>到账核验的原则可以压缩成一个清单：交易成功、log 未移除、合约地址在白名单、topic0 正确且 topics 数量正确、data 长度正确、to 是我们的地址、金额大于 0 并按存表的精度换算、不拿 from 当付款人身份、达到该链的确认要求、按 (链, 交易, logIndex) 唯一入账。每一条都对应着一种真实存在的攻击方式。少写任何一条，都等于在收款系统上留了一个口子。</p>
+      </div>
+    </article>
+    <nav class="pager" aria-label="上一篇 / 下一篇"><a class="pager-prev" href="/2025/10/17/eip7702-delegation/"><span>← 更早</span>EIP-7702 上线之后：EOA 临时委托合约代码能做什么</a><a class="pager-next" href="/2026/09/04/java-tx-sender-nonce-gas/"><span>更新 →</span>Java 后端发链上交易：nonce、gas、卡单替换与结果未知</a></nav>
+  </main>
+  <footer class="site-foot">
+    <p class="site-foot-name">Harris Han</p>
+    <p class="site-foot-tag">iOS, smart contracts &amp; on-chain payments.</p>
+    <nav class="site-foot-links" aria-label="联系方式"><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer me">GitHub ↗</a><a href="mailto:harrishanhui@gmail.com">Email</a><a href="/atom.xml">RSS</a></nav>
+  </footer>
+</body>
+</html>

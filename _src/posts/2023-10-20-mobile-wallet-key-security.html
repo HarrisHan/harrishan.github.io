@@ -1,0 +1,124 @@
+<!--
+{"title": "移动端 Web3 钱包的密钥安全：从助记词到 Secure Enclave 包裹密钥", "date": "2023-10-20", "slug": "mobile-wallet-key-security", "tags": ["iOS", "Web3", "安全"], "summary": "iOS 自托管钱包怎么存私钥：BIP-39/32/44 派生、Keychain 访问控制和 Secure Enclave 包裹密钥方案。"}
+-->
+<p>做自托管钱包，客户端最核心的一件事就是保管用户的私钥。服务端不碰私钥，丢了就是真丢了，泄露了也追不回来。这篇整理我们在 iOS 上做密钥存储的思路：先讲清楚助记词和私钥的关系，再讲 Keychain 和 Secure Enclave 各自能做什么、不能做什么，最后是我们实际采用的包裹密钥方案。</p>
+
+<h2>助记词、种子和派生路径</h2>
+<p>先把几个概念的关系理顺，因为"到底存什么"取决于它：</p>
+<ul>
+<li><strong>BIP-39</strong>：用安全随机数生成 128~256 位熵，加上校验位后映射成 12~24 个单词，这就是助记词。助记词（加可选的 passphrase）经过 PBKDF2-HMAC-SHA512 迭代 2048 次，得到 64 字节的 seed。</li>
+<li><strong>BIP-32</strong>：从 seed 推出主私钥和链码，再按路径逐级派生子密钥。路径里带 <code>'</code> 的是硬化派生，子公钥不能从父公钥推出来。</li>
+<li><strong>BIP-44</strong>：约定了路径格式 <code>m / purpose' / coin_type' / account' / change / address_index</code>。以太坊是 <code>m/44'/60'/0'/0/0</code>，比特币是 <code>m/44'/0'/0'/0/0</code>（比特币现在更常用 BIP-84 的 <code>m/84'/0'/0'/0/0</code>）。</li>
+</ul>
+<p>所以一个助记词能推出所有链、所有账户的私钥。我们的结论是：<strong>设备上持久化的只有 seed（或熵），每个链的私钥在需要签名时临时派生，用完即清。</strong>不为每条链单独存私钥，存储面越小越好。</p>
+<p>生成熵这一步只用系统的安全随机数，绝不用 <code>arc4random</code> 拼或者自己写 PRNG：</p>
+<pre><code class="language-swift">import Security
+
+func generateEntropy(bits: Int = 256) throws -&gt; Data {
+    precondition(bits % 32 == 0 &amp;&amp; (128...256).contains(bits))
+    var bytes = [UInt8](repeating: 0, count: bits / 8)
+    let status = SecRandomCopyBytes(kSecRandomDefault, bytes.count, &amp;bytes)
+    guard status == errSecSuccess else { throw WalletError.randomFailed(status) }
+    defer { for i in bytes.indices { bytes[i] = 0 } }
+    return Data(bytes)
+}
+
+// 示例占位，绝非真实助记词：
+// "word1 word2 word3 ... word24"
+let ethPath = "m/44'/60'/0'/0/0"</code></pre>
+<p>助记词到单词表的映射、BIP-32 派生、secp256k1 签名，我们用的是成熟的开源实现（比如 Trust Wallet 开源的 wallet-core），自己只写存储和访问控制这一层。密码学原语不要自己实现，这条没有例外。</p>
+
+<h2>Keychain 能提供什么</h2>
+<p>iOS Keychain 是加密存储，数据由设备硬件密钥保护。对钱包来说有两个属性最关键：</p>
+<ul>
+<li><strong>可访问性</strong>：用 <code>kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly</code>。它要求设备设置了锁屏密码，只在解锁状态可读，并且 <code>ThisDeviceOnly</code> 意味着不会同步到 iCloud 钥匙串，也不会被恢复到另一台设备。用户关掉锁屏密码时这条数据会被系统删除，这也是我们要求用户必须备份助记词的原因之一。</li>
+<li><strong>访问控制</strong>：通过 <code>SecAccessControlCreateWithFlags</code> 要求生物识别。<code>.biometryCurrentSet</code> 表示录入的指纹或面容一旦变化，条目就不可用了，能防止别人在用户手机上加一张自己的脸再来解锁。代价是用户自己重新录面容也会失效，需要走助记词恢复。</li>
+</ul>
+<p>这里有个常见误区：先用 <code>LAContext.evaluatePolicy</code> 在应用层做一次生物识别，再去读一个没有访问控制的条目。这种判断只是一行 if，越狱设备上 hook 掉就绕过了。访问控制必须挂在条目或密钥本身上，由系统强制。即便如此，我们还是希望 seed 在 Keychain 里存的不是明文，而是一段离开这台设备的硬件就解不开的密文，所以又加了一层。</p>
+
+<h2>Secure Enclave 的限制与包裹密钥</h2>
+<p>Secure Enclave 是独立的安全协处理器，在里面生成的私钥永远出不来，签名、解密都在 SE 内部完成。理想情况是钱包私钥直接生成在 SE 里，可惜 SE 只支持 NIST P-256 曲线，而以太坊、比特币用的是 secp256k1，没办法直接拿 SE 签交易。</p>
+<p>折中办法是包裹密钥（key wrapping）：在 SE 里生成一把 P-256 密钥，只用来加密和解密 seed。seed 以密文形式存在 Keychain，要用的时候必须让 SE 执行解密，而 SE 在解密前会强制要求生物识别。这样即使攻击者把 Keychain 里的密文完整拷走，没有这台设备的 SE 和用户本人的生物特征也解不开。</p>
+<pre><code class="language-swift">func createWrappingKey(tag: String) throws -&gt; SecKey {
+    var error: Unmanaged&lt;CFError&gt;?
+    guard let access = SecAccessControlCreateWithFlags(
+        kCFAllocatorDefault,
+        kSecAttrAccessibleWhenPasscodeSetThisDeviceOnly,
+        [.privateKeyUsage, .biometryCurrentSet],
+        &amp;error
+    ) else { throw error!.takeRetainedValue() as Error }
+
+    let attributes: [String: Any] = [
+        kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+        kSecAttrKeySizeInBits as String: 256,
+        kSecAttrTokenID as String: kSecAttrTokenIDSecureEnclave,
+        kSecPrivateKeyAttrs as String: [
+            kSecAttrIsPermanent as String: true,
+            kSecAttrApplicationTag as String: Data(tag.utf8),
+            kSecAttrAccessControl as String: access
+        ]
+    ]
+    guard let key = SecKeyCreateRandomKey(attributes as CFDictionary, &amp;error) else {
+        throw error!.takeRetainedValue() as Error
+    }
+    return key
+}
+
+let algorithm: SecKeyAlgorithm = .eciesEncryptionCofactorVariableIVX963SHA256AESGCM
+
+func wrap(seed: Data, with privateKey: SecKey) throws -&gt; Data {
+    guard let publicKey = SecKeyCopyPublicKey(privateKey),
+          SecKeyIsAlgorithmSupported(publicKey, .encrypt, algorithm) else {
+        throw WalletError.unsupported
+    }
+    var error: Unmanaged&lt;CFError&gt;?
+    // 用公钥加密不需要生物识别，所以创建钱包时不会弹两次 Face ID
+    guard let cipher = SecKeyCreateEncryptedData(publicKey, algorithm,
+                                                 seed as CFData, &amp;error) else {
+        throw error!.takeRetainedValue() as Error
+    }
+    return cipher as Data
+}</code></pre>
+<p>ECIES 这个算法内部做了一次 ECDH 和 AES-GCM：加密时生成一把临时密钥，和 SE 公钥协商出对称密钥加密 seed；解密时只有 SE 里的私钥能还原出同一个对称密钥。密文随后以 generic password 的形式写进 Keychain，可访问性同样是 <code>WhenPasscodeSetThisDeviceOnly</code>。</p>
+
+<h2>生物识别解锁和签名流程</h2>
+<p>签名时的流程是：取密文，用 SE 私钥解密拿到 seed，派生出对应链的私钥，签名，清内存。解密那一步由 SE 弹出生物识别：</p>
+<pre><code class="language-swift">import LocalAuthentication
+
+func unwrapSeed(cipher: Data, keyTag: String, reason: String) throws -&gt; Data {
+    let context = LAContext()
+    context.localizedReason = reason
+    context.touchIDAuthenticationAllowableReuseDuration = 0  // 每次签名都要重新验证
+
+    let query: [String: Any] = [
+        kSecClass as String: kSecClassKey,
+        kSecAttrApplicationTag as String: Data(keyTag.utf8),
+        kSecAttrKeyType as String: kSecAttrKeyTypeECSECPrimeRandom,
+        kSecReturnRef as String: true,
+        kSecUseAuthenticationContext as String: context
+    ]
+    var item: CFTypeRef?
+    let status = SecItemCopyMatching(query as CFDictionary, &amp;item)
+    guard status == errSecSuccess, let privateKey = item else {
+        throw WalletError.keyNotFound(status)
+    }
+
+    var error: Unmanaged&lt;CFError&gt;?
+    guard let seed = SecKeyCreateDecryptedData(privateKey as! SecKey, algorithm,
+                                               cipher as CFData, &amp;error) else {
+        // 用户取消、生物识别失败、录入变化导致密钥失效，都会走到这里
+        throw error!.takeRetainedValue() as Error
+    }
+    return seed as Data
+}</code></pre>
+<p>几个实际处理的细节：</p>
+<ul>
+<li><strong>区分错误类型。</strong>用户点取消和密钥已失效（生物特征变化）要给不同的提示，后者要引导用户用助记词恢复，不能让用户无限重试。</li>
+<li><strong>内存中的明文。</strong>Swift 的 <code>Data</code> 和 <code>String</code> 是值类型，可能有多份拷贝，做不到彻底清零。我们尽量让 seed 停留在 <code>[UInt8]</code> 里、用 <code>withUnsafeMutableBytes</code> 操作，派生和签名在一个作用域内完成，结束后覆写。这是缓解而不是保证，要心里有数。</li>
+<li><strong>Info.plist 必须声明 <code>NSFaceIDUsageDescription</code>。</strong>不声明的话，Face ID 设备上的授权请求会失败，真机上一测就能发现。</li>
+<li><strong>卸载重装。</strong>Keychain 条目在 App 卸载后默认不会删除。我们在首次启动时检查一个 UserDefaults 标记，没有标记就清理残留的钥匙串条目，避免"重装后自动恢复了钱包"这种让用户困惑、也不符合安全预期的行为。</li>
+<li><strong>备份流程。</strong>iOS 没法禁止截图，展示助记词的页面只能在 <code>UIApplication.userDidTakeScreenshotNotification</code> 触发后提示用户删除截图；进入后台时加遮罩，防止系统多任务快照里留下助记词画面。</li>
+</ul>
+
+<h2>小结</h2>
+<p>在 iOS 上，私钥本身没法放进 Secure Enclave，但可以让 SE 守住解开私钥的那把钥匙。持久化只存被 SE 包裹的 seed，访问控制交给 <code>biometryCurrentSet</code> 和 <code>ThisDeviceOnly</code>，私钥按 BIP-44 路径即用即派生。这套方案不能防住所有攻击，尤其是已经越狱并被完全控制的设备，但它把"拷走数据就能偷币"这条最常见的路堵上了。最后也是最重要的：助记词备份是用户唯一的兜底，产品上要逼着用户做完。</p>

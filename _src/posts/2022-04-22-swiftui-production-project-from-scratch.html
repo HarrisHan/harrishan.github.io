@@ -1,0 +1,145 @@
+<!--
+{"title": "SwiftUI 从零搭一个生产项目：iOS 15 基线下的状态管理、网络层与 UIKit 边界", "date": "2022-04-22", "slug": "swiftui-production-project-from-scratch", "tags": ["iOS", "SwiftUI", "Swift"], "summary": "以 iOS 15 为基线从零起一个 SwiftUI 项目：单向数据流、async/await 网络层，以及哪些地方留给 UIKit。"}
+-->
+<p>今年初我们团队要做一个新的 iOS 项目，讨论了一轮之后决定全量用 SwiftUI，最低版本定在 iOS 15。这个决定在两年前是不敢做的：iOS 13 的 SwiftUI 列表性能差、导航经常出怪问题，iOS 14 好了不少但依然缺 <code>.task</code>、<code>.refreshable</code>、<code>AsyncImage</code> 这些基础件。iOS 15 加上 Swift 5.5 的 async/await，终于让我觉得可以拿来写生产代码了。这篇记录一下项目骨架是怎么搭的，以及踩过的几个坑。</p>
+
+<h2>为什么基线是 iOS 15</h2>
+<p>最低版本决定了你能用哪些 API，而 SwiftUI 的能力几乎是跟着系统版本走的。我们做了一个简单的取舍：</p>
+<ul>
+<li>async/await 虽然在 Xcode 13.2 之后可以回部署到 iOS 13，但和 SwiftUI 结合最顺手的 <code>.task</code> 修饰符只有 iOS 15 有，它会在视图消失时自动取消任务，省掉一大堆手动管理。</li>
+<li><code>.refreshable</code>、<code>.searchable</code>、<code>@FocusState</code>、<code>AsyncImage</code> 都是 iOS 15 新增的，少了它们就得自己包 UIKit。</li>
+</ul>
+<p>代价是导航。<code>NavigationView</code> 在 iOS 15 上做程序化跳转（比如收到推送直接跳到某个详情页）依然别扭，只能靠 <code>NavigationLink(isActive:)</code> 或 <code>tag/selection</code> 绑定，层级一深就很难维护。我们最后的做法是导航层保留一部分 UIKit，后面会讲。</p>
+
+<h2>状态管理：一个够用的单向数据流</h2>
+<p>我们评估过 The Composable Architecture，概念很干净，但对一个新组建的团队来说学习成本偏高，而且会把整个项目绑定到一个第三方库上。最终选了一个轻量的自研方案：每个功能模块一个 Store，View 只读 State、只发 Action，副作用集中在 Store 里处理。</p>
+<pre><code class="language-swift">@MainActor
+final class Store&lt;State, Action&gt;: ObservableObject {
+    @Published private(set) var state: State
+    private let reducer: (inout State, Action) -&gt; Effect&lt;Action&gt;?
+
+    init(initial: State,
+         reducer: @escaping (inout State, Action) -&gt; Effect&lt;Action&gt;?) {
+        self.state = initial
+        self.reducer = reducer
+    }
+
+    func send(_ action: Action) {
+        guard let effect = reducer(&amp;state, action) else { return }
+        Task {
+            // 副作用在后台跑完，结果作为新的 Action 回到主线程
+            if let next = await effect.run() {
+                send(next)
+            }
+        }
+    }
+
+    /// 给 .refreshable 用：等 effect 跑完才返回，下拉刷新的菊花才会在请求结束时收起
+    func sendAndWait(_ action: Action) async {
+        guard let effect = reducer(&amp;state, action) else { return }
+        if let next = await effect.run() {
+            await sendAndWait(next)
+        }
+    }
+}
+
+struct Effect&lt;Action&gt; {
+    let run: () async -&gt; Action?
+}</code></pre>
+<p>几个要点：</p>
+<ul>
+<li>整个 Store 标成 <code>@MainActor</code>，所有 state 变更都在主线程，SwiftUI 不会再报 "Publishing changes from background threads is not allowed"。</li>
+<li>reducer 是纯函数，可以直接写单元测试：给一个 state 和 action，断言新的 state 和返回的 effect。这是我们坚持单向数据流最大的收益。</li>
+<li>由 View 自己创建并持有的 Store 一定用 <code>@StateObject</code>，不要用 <code>@ObservedObject</code>。后者不管生命周期，父视图重建时 Store 会被重新创建，表现为列表滚着滚着状态突然丢了，这个坑我们在早期 demo 里就踩到过。</li>
+</ul>
+
+<h2>网络层：async/await 一把梭</h2>
+<p>有了 async/await，网络层不再需要 Combine 的 Publisher 链，也不用回调嵌套。<code>URLSession</code> 在 iOS 15 直接提供了 <code>data(for:)</code>。我们封装了一个很薄的客户端：</p>
+<pre><code class="language-swift">struct Endpoint&lt;Response: Decodable&gt; {
+    var path: String
+    var method: String = "GET"
+    var query: [URLQueryItem] = []
+    var body: Data? = nil
+}
+
+enum APIError: Error {
+    case http(status: Int, body: Data)
+    case decoding(Error)
+    case cancelled
+}
+
+final class APIClient {
+    private let baseURL: URL
+    private let session: URLSession
+    private let decoder: JSONDecoder
+
+    init(baseURL: URL, session: URLSession = .shared) {
+        self.baseURL = baseURL
+        self.session = session
+        self.decoder = JSONDecoder()
+        decoder.keyDecodingStrategy = .convertFromSnakeCase
+    }
+
+    func send&lt;R&gt;(_ endpoint: Endpoint&lt;R&gt;) async throws -&gt; R {
+        var components = URLComponents(url: baseURL.appendingPathComponent(endpoint.path),
+                                       resolvingAgainstBaseURL: false)!
+        if !endpoint.query.isEmpty { components.queryItems = endpoint.query }
+        var request = URLRequest(url: components.url!)
+        request.httpMethod = endpoint.method
+        request.httpBody = endpoint.body
+
+        do {
+            let (data, response) = try await session.data(for: request)
+            let status = (response as? HTTPURLResponse)?.statusCode ?? -1
+            guard (200..&lt;300).contains(status) else {
+                throw APIError.http(status: status, body: data)
+            }
+            do { return try decoder.decode(R.self, from: data) }
+            catch { throw APIError.decoding(error) }
+        } catch is CancellationError {
+            throw APIError.cancelled
+        } catch let error as URLError where error.code == .cancelled {
+            throw APIError.cancelled
+        }
+    }
+}</code></pre>
+<p>在 View 里配合 <code>.task</code> 使用：</p>
+<pre><code class="language-swift">struct OrderListView: View {
+    @StateObject var store: Store&lt;OrderListState, OrderListAction&gt;
+
+    var body: some View {
+        List(store.state.orders) { order in
+            OrderRow(order: order)
+        }
+        .overlay { if store.state.isLoading { ProgressView() } }
+        .task { store.send(.onAppear) }
+        .refreshable { await store.sendAndWait(.refresh) }
+    }
+}</code></pre>
+<p><code>.refreshable</code> 的闭包返回时下拉指示器才会收起，所以这里用的是会等待 effect 的 <code>sendAndWait</code>，用普通的 <code>send</code> 指示器会一闪而过。</p>
+<p>另一个容易忽略的点是取消。<code>.task</code> 在视图消失时会取消它创建的任务，但我们在 Store 里 <code>send</code> 内部又起了一个新的 <code>Task</code>，这个任务并不继承 <code>.task</code> 的取消。对短请求无所谓，但对轮询、长连接这类 effect，要在 Store 里自己保存 <code>Task</code> 句柄，在 <code>onDisappear</code> 时显式 <code>cancel()</code>。另外取消会以 <code>URLError.cancelled</code> 的形式抛出，不是 <code>CancellationError</code>，上面代码两种都接住了，否则界面上会冒出一个莫名其妙的错误提示。</p>
+
+<h2>与 UIKit 的边界</h2>
+<p>全量 SwiftUI 不等于一行 UIKit 都不写。我们给自己定了一条规则：<strong>页面内容用 SwiftUI，基础设施和 SwiftUI 明显做不好的地方用 UIKit</strong>。具体落到这几处：</p>
+<ul>
+<li><strong>导航与路由。</strong>根容器是一个 <code>UINavigationController</code>，每个页面是 <code>UIHostingController</code> 包一个 SwiftUI View。深链、推送跳转、登录拦截都在一个 Router 里用 UIKit 的 push/present 完成。这样做丢掉了 SwiftUI 原生导航的一些便利，但换来了可控的程序化跳转。</li>
+<li><strong>相机、扫码、富文本输入。</strong>直接 <code>UIViewControllerRepresentable</code> 包起来，Coordinator 负责把代理回调转成闭包。</li>
+<li><strong>键盘和第一响应者的精细控制。</strong><code>@FocusState</code> 能覆盖大部分场景，但遇到自定义输入框（比如金额输入要限制小数位、实时格式化）还是 <code>UITextField</code> 更靠谱。</li>
+</ul>
+<p>写 Representable 时最常见的坑是在 <code>updateUIView</code> 里无条件地给 UIKit 控件赋值，导致光标跳动或者触发代理回调形成循环。正确做法是先比较，不同才写：</p>
+<pre><code class="language-swift">func updateUIView(_ uiView: UITextField, context: Context) {
+    if uiView.text != text {
+        uiView.text = text
+    }
+}</code></pre>
+
+<h2>几个踩过的坑</h2>
+<ul>
+<li><strong>View 的 init 会被调用很多次。</strong>不要在 View 的初始化方法里做任何有成本或有副作用的事，比如创建网络请求、读数据库。这些都应该放在 <code>.task</code> 或 Store 里。</li>
+<li><strong>大 body 拖慢编译。</strong>一个 body 里堆几十个修饰符、几层 if/else 时，类型检查会明显变慢，有时直接报 "unable to type-check this expression in reasonable time"。拆子视图是最有效的办法，顺便也减小了重绘范围。</li>
+<li><strong>Preview 依赖注入。</strong>如果 View 直接依赖真实的 APIClient，Preview 基本跑不起来。我们让 Store 的 effect 通过一个 Environment 结构注入，Preview 里传 mock 数据，Preview 从此成了日常开发最快的反馈回路。</li>
+<li><strong>List 里的 id 必须稳定。</strong>用数组下标或者每次生成的 UUID 当 id，会导致整行重建、动画错乱，一定要用业务主键。</li>
+</ul>
+
+<h2>小结</h2>
+<p>回头看，iOS 15 是 SwiftUI 可以放心上生产的第一个基线，async/await 让网络层和状态层的代码量都降了一截。我们没有追求"纯 SwiftUI"，把导航和少数复杂控件留给 UIKit，换来了更可预期的行为。单向数据流带来的可测试性是这个项目最值得的投资，reducer 的单测覆盖率很容易做高，重构的时候心里有底。</p>

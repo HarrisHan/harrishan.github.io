@@ -1,0 +1,120 @@
+<!--
+{"title": "Java 后端发链上交易：nonce、gas、卡单替换与结果未知", "date": "2026-09-04", "slug": "java-tx-sender-nonce-gas", "tags": ["Java", "Web3", "后端"], "summary": "后端发交易的难点在状态管理：并发 nonce、EIP-1559 定价、卡单替换，以及结果未知时绝不换 nonce 重发。"}
+-->
+<p>给后端写一个"发链上交易"的模块，第一版通常十几行就能跑：查 nonce、估 gas、签名、<code>eth_sendRawTransaction</code>。真正上了量之后才会发现，这十几行里每一行都有坑：并发请求拿到同一个 nonce、gas 给低了交易卡在内存池几个小时、RPC 超时不知道到底发没发出去、重试一下结果付了两次款。</p>
+<p>这篇把我们在一个 Java 服务里做交易发送模块时的设计记录下来，覆盖 nonce 分配、gas 定价、卡单检测与替换，以及最重要的：结果未知时怎么办。代码基于 web3j，签名部分抽象成接口，实际可以接本地密钥、KMS 或者远程签名服务。</p>
+
+<h2>先定一个原则：先落库，再广播</h2>
+<p>所有设计都围绕一条规则：<strong>签好的原始交易和交易哈希必须先持久化，然后才能广播。</strong>交易哈希在签名完成时就已经确定，不需要等节点返回。这样无论广播时发生什么（超时、进程被杀、机器重启），重启后都能拿着哈希去链上查，或者把同一份原始交易再广播一次。反过来，如果先广播后落库，中间一崩，你就有了一笔"链上可能存在、系统里没有记录"的交易，这是后面所有重复付款问题的根源。</p>
+<p>表结构大致是一个业务请求表加一个交易尝试表：</p>
+<ul>
+<li><code>tx_request</code>：业务幂等键（比如出款单号）、链、发送地址、目标调用、分配到的 nonce、状态；</li>
+<li><code>tx_attempt</code>：同一个 request 的每次签名尝试，包括 nonce、gas 参数、raw tx、hash、广播时间。替换交易会产生多条 attempt，它们共享同一个 nonce。</li>
+</ul>
+
+<h2>nonce 分配</h2>
+<p>最常见的错误写法是每次发交易前调用 <code>eth_getTransactionCount(address, "pending")</code>。两个线程同时调用会拿到同一个值，后发的那笔要么报 <code>nonce too low</code>，要么变成对前一笔的替换。多实例部署更糟，而且不同 RPC 节点看到的 pending 池并不一致。</p>
+<p>我们的做法是由数据库来分配：每个 (链, 发送地址) 一行，用行锁串行化：</p>
+<pre><code class="language-java">@Transactional
+public long allocateNonce(long chainId, String sender, long requestId) {
+    // SELECT next_nonce FROM sender_nonce WHERE chain_id=? AND address=? FOR UPDATE
+    SenderNonce row = nonceMapper.lockForUpdate(chainId, sender);
+    long nonce = row.getNextNonce();
+    nonceMapper.updateNextNonce(chainId, sender, nonce + 1);
+    requestMapper.bindNonce(requestId, nonce);   // nonce 和业务请求在同一个事务里绑定
+    return nonce;
+}
+</code></pre>
+<p>几个要点：</p>
+<ul>
+<li>nonce 必须和业务请求在同一个事务里绑定。分配出去但没绑定的 nonce 会变成空洞，后面所有交易都会卡在节点的 queued 队列里，因为节点只会按顺序执行。</li>
+<li>一个 nonce 一旦分配给某个请求，就永远属于它，哪怕业务上这笔不想发了，也得用这个 nonce 发一笔"给自己转 0"的交易把位置占掉，不能直接回收复用。</li>
+<li>服务启动时和定时任务里，要用链上 <code>latest</code> 的 nonce 和数据库比对：链上 nonce 已经越过库里某些"未确认"的 nonce，说明这些交易已经上链，要立刻去拉回执对账；链上 nonce 比库里分配到的 next_nonce 还大，说明有系统之外的东西在用这个地址发交易，必须停发告警；链上停在某个值很久不动，说明那个 nonce 卡住了。</li>
+<li>一个地址的吞吐量受限于"顺序上链"，热点场景下用多个发送地址轮询，比在一个地址上堆并发有效得多。</li>
+</ul>
+
+<h2>gas 定价</h2>
+<p>支持 EIP-1559 的链上，交易有两个价格参数：<code>maxPriorityFeePerGas</code>（给出块者的小费）和 <code>maxFeePerGas</code>（愿意付的总上限）。实际支付的是 <code>min(maxFee, baseFee + priorityFee)</code>，多出来的部分不会被扣。所以 maxFee 可以给得宽松，用来抵御接下来几个块 baseFee 上涨（每个块最多涨 12.5%）。</p>
+<pre><code class="language-java">public FeeQuote quote(Web3j web3, ChainConfig cfg) throws IOException {
+    // 最近 10 个块，取第 50 百分位的小费
+    EthFeeHistory.FeeHistory h = web3.ethFeeHistory(10,
+            DefaultBlockParameterName.LATEST, List.of(50.0)).send().getFeeHistory();
+
+    List&lt;BigInteger&gt; baseFees = h.getBaseFeePerGas();
+    BigInteger nextBase = baseFees.get(baseFees.size() - 1);   // 最后一个是下一个块的 baseFee
+
+    BigInteger tip = h.getReward().stream()
+            .map(r -&gt; r.get(0))
+            .sorted()
+            .skip(h.getReward().size() / 2)
+            .findFirst()
+            .orElse(cfg.minTip());
+    tip = tip.max(cfg.minTip());
+
+    BigInteger maxFee = nextBase.multiply(BigInteger.TWO).add(tip); // 2 倍 baseFee 留余量
+    if (maxFee.compareTo(cfg.maxFeeCap()) &gt; 0) {
+        throw new FeeTooHighException(chainIdOf(cfg), maxFee);       // 超过上限宁可不发，交给告警
+    }
+    return new FeeQuote(tip, maxFee);
+}
+</code></pre>
+<p>每条链要配一个 maxFee 的硬上限。网络拥堵时 gas 暴涨，没有上限的自动发送器可能一笔交易烧掉远超业务金额的手续费。超过上限就暂停发送、告警，由人决定。</p>
+<p>gasLimit 用 <code>eth_estimateGas</code> 估算后乘一个系数（比如 1.2）。估算本身也是一次模拟执行，估算失败通常意味着交易一定会 revert，这时应该直接把请求标记为失败并带上 revert 原因，而不是硬塞一个固定 gasLimit 发出去白烧手续费。</p>
+
+<h2>签名与广播</h2>
+<pre><code class="language-java">RawTransaction raw = RawTransaction.createTransaction(
+        chainId, BigInteger.valueOf(nonce), gasLimit, to, BigInteger.ZERO, data,
+        fee.tip(), fee.maxFee());
+
+byte[] signed = signer.sign(raw, chainId);         // 接口：本地 Credentials、KMS 或远程签名服务
+String rawHex = Numeric.toHexString(signed);
+String txHash = Numeric.toHexString(Hash.sha3(signed)); // 哈希在广播前就能算出来
+
+attemptMapper.insert(requestId, nonce, fee, rawHex, txHash); // 先落库
+try {
+    EthSendTransaction resp = web3.ethSendRawTransaction(rawHex).send();
+    handleSendResponse(requestId, txHash, resp);
+} catch (IOException timeout) {
+    // 不知道节点收没收到，状态记为 UNKNOWN，交给对账任务，绝不在这里重签
+    requestMapper.markUnknown(requestId);
+}
+</code></pre>
+<p>节点返回的错误要分类处理，不能统一当失败：</p>
+<ul>
+<li><code>already known</code>：节点已经有这笔交易，等同于成功广播；</li>
+<li><code>nonce too low</code>：这个 nonce 已经被某笔交易用掉了。可能是我们自己之前的某次 attempt 已经上链，要去查这个 request 下所有 attempt 的哈希，而不是判失败；</li>
+<li><code>replacement transaction underpriced</code>：同 nonce 已有一笔价格更高或者差距不够的交易，说明替换的加价不足；</li>
+<li><code>insufficient funds</code>：发送地址余额不足，暂停这个地址并告警。</li>
+</ul>
+
+<h2>卡单检测与替换</h2>
+<p>一笔交易广播后超过 N 个块还没上链，就认为卡住了。常见原因是 gas 给低了、前面有一个 nonce 空洞，或者交易被某些节点丢弃。处理顺序是：</p>
+<ol>
+<li>先查链上 <code>latest</code> nonce，确认是不是前面的 nonce 卡住了，是的话先处理前面那笔；</li>
+<li>把同一份 raw tx 重新广播到多个节点，排除"被节点丢弃"的情况；</li>
+<li>仍然不行，用<strong>同一个 nonce</strong>重新签一笔，提高 gas。以 geth 默认配置为例，替换交易的 maxFee 和 priorityFee 都至少要比原交易高 10%，只提一个是不行的，我们一般各提 15% 到 20%，并且不超过该链上限。</li>
+</ol>
+<p>替换之后同一个 nonce 下有多笔 attempt，链上最终只有一笔会被执行，但我们不知道是哪一笔。所以确认逻辑必须是：轮询这个 request 下<strong>所有</strong> attempt 的回执，任何一笔拿到回执就以它为准，其余的标记为被替换。只盯最新那一笔哈希，会错过"旧的那笔反而先上链"的情况。</p>
+
+<h2>结果未知：最危险的状态</h2>
+<p>广播超时、RPC 返回 5xx、进程在广播后落状态前崩溃，这些情况下我们不知道交易有没有发出去。这时候最致命的操作是：分配一个新 nonce，重新签一笔发出去。如果原交易其实已经在内存池里，两笔最终都会上链，出款就付了两次。</p>
+<p>正确的处理只有三种：</p>
+<ul>
+<li>用已经落库的 raw tx 原样重新广播。同一份签名数据，链上最多执行一次，重复广播是安全的；</li>
+<li>在<strong>原 nonce</strong> 上做替换。同一个 nonce 只可能有一笔上链，最坏情况是原交易和替换交易二选一；</li>
+<li>如果业务上确定不要这笔了，在原 nonce 上发一笔给自己的 0 值交易来"取消"，等它上链之后，才能把业务请求标记为失败。</li>
+</ul>
+<p>只有当这个 nonce 已经在链上被确认消耗、并且消耗它的不是我们的任何一笔 attempt 时，才能下结论"这笔没发出去"，然后让业务重新发起一个新请求、分配新 nonce。只要原 nonce 还没被消耗，这个请求就永远不能标记成失败。这条规则我们写在了代码注释、设计文档和代码评审清单里。</p>
+
+<h2>上线后要盯的几个指标</h2>
+<p>这个模块跑起来之后，光看错误日志是不够的，很多问题表现为"没报错，但交易不动"。我给每个发送地址做了这几项监控：</p>
+<ul>
+<li><strong>最老未确认交易的等待时长。</strong>这是最直接的卡单信号，比统计失败率有用得多。一个 nonce 卡住，后面所有交易都会排队，等待时长会线性上涨。</li>
+<li><strong>链上 nonce 与库里 next_nonce 的差值。</strong>正常情况下差值就是在途交易数，突然变大说明广播没成功或者被节点丢了，变成负数说明有外部交易。</li>
+<li><strong>发送地址的原生币余额。</strong>按最近的 gas 消耗速度估算还能撑多久，低于阈值提前补，而不是等到节点返回 insufficient funds 才发现。</li>
+<li><strong>UNKNOWN 状态的请求数。</strong>它应该长期为 0，出现了就要有人看，因为这是唯一一类不能靠自动重试解决的状态。</li>
+</ul>
+<p>读节点和发节点我也会分开：查回执、查 nonce 用一组 RPC，广播时同时发给另外几个节点。某一个 RPC 服务商出问题时，最常见的症状就是广播"成功"了但交易根本没进内存池，多节点广播能把这类问题的影响降到最低。</p>
+
+<h2>小结</h2>
+<p>后端发交易的核心不是签名，而是状态管理。先落库后广播，nonce 由数据库串行分配并和业务请求同事务绑定，gas 有动态估算也有硬上限，卡单在原 nonce 上替换并追踪所有 attempt，结果未知时只重播原交易或在原 nonce 上替换，绝不换 nonce 重发。做到这几条，才敢让它在无人值守的情况下自动跑。</p>

@@ -1,0 +1,149 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>Flutter add-to-app：在已有 iOS 工程里集成 Flutter 模块 — Harris Han</title>
+  <meta name="description" content="在存量 iOS 工程里接入 Flutter 模块的实践：引擎预热与复用、页面路由、Platform Channel 约定，以及包体积和编译时间的取舍。">
+  <meta name="author" content="Harris Han">
+  <link rel="canonical" href="https://harrishan.github.io/2020/09/10/flutter-add-to-app-ios/">
+  <meta property="og:site_name" content="Harris Han">
+  <meta property="og:title" content="Flutter add-to-app：在已有 iOS 工程里集成 Flutter 模块">
+  <meta property="og:description" content="在存量 iOS 工程里接入 Flutter 模块的实践：引擎预热与复用、页面路由、Platform Channel 约定，以及包体积和编译时间的取舍。">
+  <meta property="og:url" content="https://harrishan.github.io/2020/09/10/flutter-add-to-app-ios/">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231d1d1b'/%3E%3Cpath d='M18 17v30M46 17v30M18 32h28' stroke='%23f2eee6' stroke-width='7'/%3E%3Ccircle cx='47' cy='17' r='6' fill='%23c84a32'/%3E%3C/svg%3E">
+  <link rel="alternate" type="application/atom+xml" title="Harris Han" href="/atom.xml">
+  <link rel="stylesheet" href="/css/style.css?v=20261218">
+  <meta property="og:type" content="article">
+  <meta property="article:published_time" content="2020-09-10">
+</head>
+<body class="post-page">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="masthead">
+    <a class="wordmark" href="/" aria-label="Harris Han 首页">Harris Han<span class="wordmark-mark">.</span></a>
+    <nav class="primary-nav" aria-label="主导航"><a href="/">首页</a><a class="is-current" aria-current="page" href="/archives/">文章</a><a href="/aboutme/">经历</a><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer">GitHub ↗</a></nav>
+  </header>
+  <main id="main" class="shell">
+    <article class="post">
+      <header class="post-head">
+        <p class="post-meta"><time datetime="2020-09-10">2020.09.10</time><span>·</span><a href="/archives/#kidswant">孩子王 时期</a><span>·</span>约 11 分钟</p>
+        <h1>Flutter add-to-app：在已有 iOS 工程里集成 Flutter 模块</h1>
+        <p class="post-dek">在存量 iOS 工程里接入 Flutter 模块的实践：引擎预热与复用、页面路由、Platform Channel 约定，以及包体积和编译时间的取舍。</p>
+        <p class="post-tags"><a class="tag" href="/tags/#Flutter">Flutter</a><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#Swift">Swift</a></p>
+      </header>
+      <div class="prose">
+<p>我们的 App 是一个积累了好几年的原生工程，不可能推倒重写。今年决定新业务页面尝试用 Flutter 写，于是走上了 add-to-app 这条路：原生是宿主，Flutter 以模块的形式嵌进去。官方从 Flutter 1.12 开始正式支持 add-to-app，到现在的 1.20 已经比较可用，但真正落地还是踩了不少坑。这篇按时间顺序整理一下。</p>
+
+<h2>集成方式：源码依赖还是产物依赖</h2>
+<p>官方提供两种方式：</p>
+<ul>
+<li><strong>CocoaPods 源码集成</strong>：在宿主 Podfile 里引入 Flutter 模块的 <code>podhelper.rb</code>，每次 <code>pod install</code> 时会编译 Flutter 代码。好处是改 Dart 代码立即生效，可以用 hot reload；坏处是每个 iOS 同学的机器上都要装 Flutter SDK。</li>
+<li><strong>Framework 产物集成</strong>：用 <code>flutter build ios-framework</code> 生成 <code>App.framework</code>、<code>Flutter.framework</code> 和插件的 framework，宿主直接依赖产物。</li>
+</ul>
+<p>我们两种都用：Flutter 开发同学本地用源码集成，其他原生同学和 CI 用产物集成，产物由 CI 编好后发布到内部的 Pod 仓库。Podfile 里用一个环境变量切换：</p>
+<pre class="code"><span class="code-lang">ruby</span><code class="language-ruby"><span class="tk-c"># Podfile</span>
+flutter_application_path = <span class="tk-s">'../flutter_module'</span>
+
+target <span class="tk-s">'App'</span> <span class="tk-k">do</span>
+  use_frameworks!
+  <span class="tk-k">if</span> <span class="tk-t">ENV</span>[<span class="tk-s">'FLUTTER_SOURCE'</span>] == <span class="tk-s">'1'</span>
+    load <span class="tk-t">File</span>.join(flutter_application_path, <span class="tk-s">'.ios'</span>, <span class="tk-s">'Flutter'</span>, <span class="tk-s">'podhelper.rb'</span>)
+    install_all_flutter_pods(flutter_application_path)
+  <span class="tk-k">else</span>
+    pod <span class="tk-s">'FlutterModuleBinary'</span>, <span class="tk-s">'~&gt; 1.3'</span>
+  <span class="tk-k">end</span>
+<span class="tk-k">end</span>
+</code></pre>
+<p>产物方式要注意 Debug 和 Release 是两套 framework：Debug 是 JIT 模式，支持热重载但体积大、性能差；Release 是 AOT 编译的机器码。发布到 Pod 仓库的二进制包里需要按 Configuration 区分，否则会出现原生同学跑 Debug 包时 Flutter 页面卡顿、或者打 Release 包带进了 JIT 产物的情况。</p>
+
+<h2>FlutterEngine：预热与复用</h2>
+<p>第一次打开 Flutter 页面会明显白屏几百毫秒，原因是创建 <code>FlutterEngine</code> 需要启动 Dart VM、加载 isolate、跑 <code>main()</code>。官方推荐的做法是提前创建并运行引擎，打开页面时把这个已经在运行的引擎交给 <code>FlutterViewController</code>。</p>
+<pre class="code"><span class="code-lang">swift</span><code class="language-swift"><span class="tk-k">import</span> <span class="tk-t">Flutter</span>
+<span class="tk-k">import</span> <span class="tk-t">FlutterPluginRegistrant</span>
+
+<span class="tk-k">final</span> <span class="tk-k">class</span> <span class="tk-t">FlutterEngineManager</span> {
+    <span class="tk-k">static</span> <span class="tk-k">let</span> shared = <span class="tk-t">FlutterEngineManager</span>()
+    <span class="tk-k">let</span> engine = <span class="tk-t">FlutterEngine</span>(name: <span class="tk-s">"main_engine"</span>)
+    <span class="tk-k">private</span>(<span class="tk-k">set</span>) <span class="tk-k">var</span> isRunning = <span class="tk-k">false</span>
+
+    <span class="tk-k">func</span> warmUp() {
+        <span class="tk-k">guard</span> !isRunning <span class="tk-k">else</span> { <span class="tk-k">return</span> }
+        isRunning = engine.run()
+        <span class="tk-t">GeneratedPluginRegistrant</span>.register(with: engine)
+    }
+
+    <span class="tk-k">func</span> makeViewController(route: <span class="tk-t">String</span>, params: [<span class="tk-t">String</span>: <span class="tk-t">Any</span>] = [:]) -&gt; <span class="tk-t">FlutterViewController</span> {
+        warmUp()
+        <span class="tk-t">RouteChannel</span>.shared.push(route: route, params: params)
+        <span class="tk-k">let</span> vc = <span class="tk-t">FlutterViewController</span>(engine: engine, nibName: <span class="tk-k">nil</span>, bundle: <span class="tk-k">nil</span>)
+        vc.modalPresentationStyle = .fullScreen
+        <span class="tk-k">return</span> vc
+    }
+}
+</code></pre>
+<p>这里有个时序坑：当前版本的引擎不会缓存发给尚未注册 handler 的 Channel 的消息。如果引擎还没预热，<code>run()</code> 之后立刻通过 Channel 推路由，Dart 侧的 <code>main()</code> 可能还没跑到注册 handler 那一步，消息就直接丢了，表现为打开一个空白的 Flutter 页面。我们的处理是让 Dart 侧注册完 handler 后主动发一条 <code>ready</code> 给原生，原生在收到之前把路由请求先缓存起来。</p>
+<p>预热的时机我们放在首页渲染完成之后的空闲时间，而不是 <code>didFinishLaunching</code> 里，引擎启动要占几十 MB 内存和不少 CPU，放在启动阶段会拖慢冷启动。</p>
+<p>复用一个引擎带来一个限制：同一时刻一个引擎只能被一个 <code>FlutterViewController</code> 持有。当前版本里多个引擎之间不共享资源，每多一个引擎内存就多一截，所以我们的约定是：Flutter 页面之间的跳转在 Flutter 内部用 Navigator 完成，原生只负责“进入 Flutter 栈”和“退出 Flutter 栈”。如果出现“原生 → Flutter → 原生 → Flutter”这种交替栈，第二次进入时要先把引擎从上一个控制器上摘下来（把那个控制器的 <code>engine.viewController</code> 置空），否则会崩溃或者白屏。业内也有 FlutterBoost 这类方案专门处理混合栈，我们的业务交替场景少，最后没有引入。</p>
+
+<h2>路由与 Platform Channel</h2>
+<p>复用引擎时不能依赖 <code>setInitialRoute</code>，因为它只在引擎首次运行时生效。我们定义了一个专门的 MethodChannel 用来告诉 Dart 侧“接下来要展示哪个页面”：</p>
+<pre class="code"><span class="code-lang">dart</span><code class="language-dart"><span class="tk-k">class</span> <span class="tk-t">HostRouter</span> {
+  <span class="tk-k">static</span> <span class="tk-k">const</span> _channel = <span class="tk-t">MethodChannel</span>(<span class="tk-s">'app/router'</span>);
+
+  <span class="tk-k">static</span> <span class="tk-k">void</span> init(<span class="tk-t">GlobalKey</span>&lt;<span class="tk-t">NavigatorState</span>&gt; navKey) {
+    _channel.setMethodCallHandler((call) <span class="tk-k">async</span> {
+      <span class="tk-k">switch</span> (call.method) {
+        <span class="tk-k">case</span> <span class="tk-s">'push'</span>:
+          <span class="tk-k">final</span> args = <span class="tk-t">Map</span>&lt;<span class="tk-t">String</span>, <span class="tk-k">dynamic</span>&gt;.from(call.arguments);
+          navKey.currentState
+              .pushNamedAndRemoveUntil(args[<span class="tk-s">'route'</span>], (r) =&gt; <span class="tk-k">false</span>,
+                  arguments: args[<span class="tk-s">'params'</span>]);
+          <span class="tk-k">return</span> <span class="tk-k">null</span>;
+        <span class="tk-k">default</span>:
+          <span class="tk-k">throw</span> <span class="tk-t">MissingPluginException</span>();
+      }
+    });
+  }
+
+  <span class="tk-c">// Flutter 栈退到根时，通知原生 pop 掉容器</span>
+  <span class="tk-k">static</span> <span class="tk-k">Future</span>&lt;<span class="tk-k">void</span>&gt; closeContainer() =&gt; _channel.invokeMethod(<span class="tk-s">'close'</span>);
+}
+</code></pre>
+<p>Channel 的约定上我们吸取了几个教训：</p>
+<ul>
+<li>Channel 名按业务域划分（<code>app/router</code>、<code>app/user</code>、<code>app/tracker</code>），不要一个万能 Channel 里塞几十个 method；</li>
+<li>参数只用 <code>StandardMessageCodec</code> 支持的基础类型，不要传 JSON 字符串再各自解析，类型错误会在运行时才暴露；</li>
+<li>原生侧回调 <code>result</code> 必须且只能调用一次，漏调会让 Dart 侧的 <code>Future</code> 永远挂起，这种 bug 极难查。</li>
+</ul>
+
+<h2>包体积与编译时间</h2>
+<p>接入后 IPA 增量主要来自 <code>Flutter.framework</code>（引擎本身）和 <code>App.framework</code>（业务 AOT 代码与资源）。引擎部分基本无法压缩，能做的集中在业务侧：</p>
+<ul>
+<li><code>--split-debug-info</code> 和 <code>--obfuscate</code> 是 1.17 引入的，能把 Dart 代码的调试符号拆出去单独保存（以后用 <code>flutter symbolize</code> 还原堆栈），App.framework 会小一截。<code>ios-framework</code> 子命令支持哪些构建参数随版本变化较快，用之前先 <code>flutter build ios-framework -h</code> 确认手上的版本；</li>
+<li>1.20 开始 release 构建默认对 Material Icons 字体做 tree shaking，只保留用到的图标；</li>
+<li>图片资源走原生已有的 CDN，不打进 Flutter 的 assets。</li>
+</ul>
+<pre class="code"><span class="code-lang">bash</span><code class="language-bash"><span class="tk-c"># CI 上产出 Debug / Profile / Release 三套 framework，再按 Configuration 打进二进制 Pod</span>
+flutter build ios-framework --output=build/ios-framework
+ls build/ios-framework
+<span class="tk-c"># Debug  Profile  Release</span>
+</code></pre>
+<p>编译时间方面，产物集成让原生同学完全不受影响；对 Flutter 同学，源码集成下每次改 Dart 后重新跑 Xcode 构建会触发 Flutter 的编译脚本，比较慢。我们的建议是日常开发用 <code>flutter attach</code> 连接到已运行的宿主 App 进行热重载，只有改了原生代码或插件时才重新从 Xcode 构建。</p>
+
+<h2>插件和 Flutter 版本的约束</h2>
+<p>还有两类问题是纯 Flutter 项目里不会遇到的。第一类是插件的原生依赖和宿主冲突。Flutter 插件本身就是 Pod，它依赖的三方库（比如图片缓存、网络库）宿主工程里很可能也有，只是版本不同。源码集成时 CocoaPods 会在 <code>pod install</code> 阶段报版本冲突，还算好发现；产物集成时插件被预先编成了 framework，冲突要到运行时才以符号重复或者行为异常的方式暴露。我们的规则是：引入任何带原生代码的插件前，先列出它的 Pod 依赖，和宿主现有版本对齐；能用 Platform Channel 调宿主已有能力的，就不再引入功能重复的插件。</p>
+<p>第二类是 Flutter SDK 版本。宿主工程依赖的是 CI 用某个 Flutter 版本编出来的产物，而 Flutter 同学本地源码集成用的是自己机器上的 SDK，两边版本不一致时，Debug 能跑、Release 产物行为却不一样的情况并不少见。我们在 Flutter 模块的仓库里约定一个固定的 SDK 版本，CI 和本地都按这个版本走，升级 Flutter 版本单独提一次变更，跑一轮完整回归后再合入。</p>
+
+<h2>小结</h2>
+<p>add-to-app 真正的复杂度不在“能不能跑起来”，而在两套技术栈的边界：谁持有引擎、谁管理页面栈、Channel 协议怎么演进、产物怎么分发。我们的策略是边界尽量少、尽量粗：一个预热的共享引擎、一个路由 Channel、原生只管进出 Flutter 栈。先把这几件事定死，Flutter 部分的开发体验就和纯 Flutter 项目差别不大了。</p>
+      </div>
+    </article>
+    <nav class="pager" aria-label="上一篇 / 下一篇"><a class="pager-prev" href="/2019/12/06/im-group-bot-service-design/"><span>← 更早</span>群消息机器人服务的设计：接入、调度与发送限频</a><a class="pager-next" href="/2021/03/26/flutter2-null-safety-migration/"><span>更新 →</span>Flutter 2 空安全迁移实录</a></nav>
+  </main>
+  <footer class="site-foot">
+    <p class="site-foot-name">Harris Han</p>
+    <p class="site-foot-tag">iOS, smart contracts &amp; on-chain payments.</p>
+    <nav class="site-foot-links" aria-label="联系方式"><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer me">GitHub ↗</a><a href="mailto:harrishanhui@gmail.com">Email</a><a href="/atom.xml">RSS</a></nav>
+  </footer>
+</body>
+</html>

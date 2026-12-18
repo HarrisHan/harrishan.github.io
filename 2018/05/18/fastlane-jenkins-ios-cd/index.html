@@ -1,0 +1,137 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>用 Fastlane + Jenkins 给移动团队搭持续交付 — Harris Han</title>
+  <meta name="description" content="用 match 统一证书、用 lane 拆分多环境打包、用 Jenkins 串起分发，再定一套不会撞车的构建号规则。">
+  <meta name="author" content="Harris Han">
+  <link rel="canonical" href="https://harrishan.github.io/2018/05/18/fastlane-jenkins-ios-cd/">
+  <meta property="og:site_name" content="Harris Han">
+  <meta property="og:title" content="用 Fastlane + Jenkins 给移动团队搭持续交付">
+  <meta property="og:description" content="用 match 统一证书、用 lane 拆分多环境打包、用 Jenkins 串起分发，再定一套不会撞车的构建号规则。">
+  <meta property="og:url" content="https://harrishan.github.io/2018/05/18/fastlane-jenkins-ios-cd/">
+  <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231d1d1b'/%3E%3Cpath d='M18 17v30M46 17v30M18 32h28' stroke='%23f2eee6' stroke-width='7'/%3E%3Ccircle cx='47' cy='17' r='6' fill='%23c84a32'/%3E%3C/svg%3E">
+  <link rel="alternate" type="application/atom+xml" title="Harris Han" href="/atom.xml">
+  <link rel="stylesheet" href="/css/style.css?v=20261218">
+  <meta property="og:type" content="article">
+  <meta property="article:published_time" content="2018-05-18">
+</head>
+<body class="post-page">
+  <a class="skip-link" href="#main">跳到正文</a>
+  <header class="masthead">
+    <a class="wordmark" href="/" aria-label="Harris Han 首页">Harris Han<span class="wordmark-mark">.</span></a>
+    <nav class="primary-nav" aria-label="主导航"><a href="/">首页</a><a class="is-current" aria-current="page" href="/archives/">文章</a><a href="/aboutme/">经历</a><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer">GitHub ↗</a></nav>
+  </header>
+  <main id="main" class="shell">
+    <article class="post">
+      <header class="post-head">
+        <p class="post-meta"><time datetime="2018-05-18">2018.05.18</time><span>·</span><a href="/archives/#kidswant">孩子王 时期</a><span>·</span>约 10 分钟</p>
+        <h1>用 Fastlane + Jenkins 给移动团队搭持续交付</h1>
+        <p class="post-dek">用 match 统一证书、用 lane 拆分多环境打包、用 Jenkins 串起分发，再定一套不会撞车的构建号规则。</p>
+        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#CI/CD">CI/CD</a><a class="tag" href="/tags/#Fastlane">Fastlane</a></p>
+      </header>
+      <div class="prose">
+<p>团队人少的时候，打包是某一台电脑的专属工作：证书在那台 Mac 的钥匙串里，描述文件是手动下载的，测试要包就在群里喊一声。人一多，问题就全冒出来了：新人的机器签不了名，有人在开发者后台点了“Revoke”导致所有人的证书失效，测试拿到的包分不清是测试环境还是预发环境，构建号还经常重复，上传 iTunes Connect 直接被拒。</p>
+<p>这篇记录一下我们怎么用 Fastlane + Jenkins 把这件事从“某个人的手艺”变成“一条流水线”。环境是 Xcode 9.3、Swift 4.1、CocoaPods，Jenkins 跑在一台专用的 Mac mini 上。</p>
+
+<h2>证书：用 match 把签名资产变成“代码”</h2>
+<p>签名问题的根源是证书和描述文件散落在各自的机器上。fastlane 的 <code>match</code> 思路很直接：开发者账号下只保留一套共享证书，把证书、私钥和描述文件加密后放进一个私有 Git 仓库，所有人（包括 CI）都从这个仓库拉取并装进本地钥匙串。</p>
+<p>几个实践下来比较重要的点：</p>
+<ul>
+<li>第一次初始化前，先在开发者后台把历史上各人自己生成的证书清理掉，否则很快会撞上开发证书和发布证书的数量上限。</li>
+<li>只有一个人（或 CI）有权限执行生成操作，其他所有人一律加 <code>readonly: true</code>，避免某次误操作把证书重新生成、让所有人的描述文件失效。</li>
+<li>加密口令通过环境变量 <code>MATCH_PASSWORD</code> 提供，不写进 Matchfile，也不进仓库。</li>
+</ul>
+<pre class="code"><span class="code-lang">ruby</span><code class="language-ruby"><span class="tk-c"># fastlane/Matchfile</span>
+git_url(<span class="tk-s">"git@git.example.com:mobile/certificates.git"</span>)
+type(<span class="tk-s">"development"</span>)
+app_identifier([<span class="tk-s">"com.example.app"</span>, <span class="tk-s">"com.example.app.NotificationService"</span>])
+username(<span class="tk-s">"ci@example.com"</span>)
+</code></pre>
+<p>Extension 的 Bundle ID 一定要一起写进 <code>app_identifier</code>，否则主 App 签好了、推送扩展没有描述文件，归档到最后一步才报错，非常浪费时间。</p>
+
+<h2>多环境打包：一个 lane 只做一件事</h2>
+<p>我们有开发、测试、预发、生产四套服务端环境。最早的做法是改代码里的宏再打包，非常容易忘改回来。后来改成 Xcode 里的多个 Build Configuration（Debug / Test / Staging / Release），每个 Configuration 对应一个 xcconfig，里面放 API 地址和 Bundle ID 后缀，代码里通过 Info.plist 读取。这样“打哪个环境的包”就只剩下选 Configuration 一个参数。</p>
+<pre class="code"><span class="code-lang">ruby</span><code class="language-ruby"><span class="tk-c"># fastlane/Fastfile</span>
+default_platform(:ios)
+
+<span class="tk-k">platform</span> :ios <span class="tk-k">do</span>
+  before_all <span class="tk-k">do</span>
+    setup_jenkins <span class="tk-k">if</span> is_ci
+    cocoapods(repo_update: <span class="tk-k">false</span>)
+  <span class="tk-k">end</span>
+
+  desc <span class="tk-s">"打测试环境包并分发给测试同学"</span>
+  <span class="tk-k">lane</span> :beta <span class="tk-k">do</span> |options|
+    env = options[:env] || <span class="tk-s">"Test"</span>
+    match(type: <span class="tk-s">"adhoc"</span>, readonly: <span class="tk-k">true</span>)
+    bump_build_number
+    gym(
+      scheme: <span class="tk-s">"App"</span>,
+      configuration: env,
+      export_method: <span class="tk-s">"ad-hoc"</span>,
+      output_directory: <span class="tk-s">"build/#{env}"</span>,
+      clean: <span class="tk-k">true</span>
+    )
+    pgyer(api_key: <span class="tk-t">ENV</span>[<span class="tk-s">"PGYER_API_KEY"</span>], user_key: <span class="tk-t">ENV</span>[<span class="tk-s">"PGYER_USER_KEY"</span>])
+  <span class="tk-k">end</span>
+
+  desc <span class="tk-s">"生产包上传 TestFlight"</span>
+  <span class="tk-k">lane</span> :release <span class="tk-k">do</span>
+    match(type: <span class="tk-s">"appstore"</span>, readonly: <span class="tk-k">true</span>)
+    bump_build_number
+    gym(scheme: <span class="tk-s">"App"</span>, configuration: <span class="tk-s">"Release"</span>, export_method: <span class="tk-s">"app-store"</span>)
+    pilot(skip_waiting_for_build_processing: <span class="tk-k">true</span>)
+  <span class="tk-k">end</span>
+<span class="tk-k">end</span>
+</code></pre>
+<p><code>setup_jenkins</code> 这个 action 很容易被忽略，它在 CI 上会把 match 切成只读、统一输出目录和 DerivedData 路径。另一个更隐蔽的坑是钥匙串：macOS Sierra 之后，<code>codesign</code> 访问私钥需要钥匙串的 partition list 授权，否则会弹出权限对话框等人点“允许”，无人值守的构建就这么挂住。我们第一周的构建经常无故挂起二十分钟，查到最后就是这个弹窗。解决办法是给 CI 准备一个专用钥匙串，构建前用 <code>unlock_keychain</code> 解锁，同时通过 <code>MATCH_KEYCHAIN_PASSWORD</code> 把钥匙串密码交给 match，让它导入证书时顺带设置好 partition list。</p>
+<p>测试包分发用的是蒲公英的 fastlane 插件，Key 放在 Jenkins 的凭据里注入成环境变量。生产包走 <code>pilot</code> 上传 TestFlight，<code>skip_waiting_for_build_processing</code> 打开，否则 Jenkins 的执行器会被苹果的处理队列长时间占住。</p>
+
+<h2>构建号规则：让它单调递增且可追溯</h2>
+<p>构建号重复是被拒最多的原因。我们最后定的规则是：<strong>版本号（CFBundleShortVersionString）由人决定，构建号（CFBundleVersion）由机器决定</strong>，任何人不允许手改构建号。</p>
+<p>机器怎么决定？试过三种：</p>
+<ul>
+<li>用 Jenkins 的 <code>BUILD_NUMBER</code>：简单，但 Job 一重建就从 1 开始，和 TestFlight 上已有的号冲突。</li>
+<li>用 <code>latest_testflight_build_number + 1</code>：生产包没问题，但测试包不上 TestFlight，两条线会互相踩。</li>
+<li>用构建日期加 Git 提交数：最终方案。</li>
+</ul>
+<pre class="code"><span class="code-lang">ruby</span><code class="language-ruby">private_lane :bump_build_number <span class="tk-k">do</span>
+  commit_count = sh(<span class="tk-s">"git rev-list --count HEAD"</span>).strip
+  date = <span class="tk-t">Time</span>.now.strftime(<span class="tk-s">"%y%m%d"</span>)
+  build = <span class="tk-s">"#{date}.#{commit_count}"</span>
+  increment_build_number(build_number: build)
+  <span class="tk-t">UI</span>.message(<span class="tk-s">"Build number =&gt; #{build}"</span>)
+<span class="tk-k">end</span>
+</code></pre>
+<p>形如 <code>180518.2431</code> 的构建号天然递增，同一天多次构建靠提交数区分；看到一个崩溃日志里的构建号，<code>git log</code> 一下就能定位到大概是哪次提交打出来的。需要注意 Jenkins 默认的 checkout 可能是浅克隆，提交数会算错，要在 Job 里关掉 shallow clone。另外同一个提交在同一天重复构建会得到同样的号，测试包无所谓，生产包上传前要确认 TestFlight 上没有同号的构建，必要时先提交一次版本说明再打。</p>
+
+<h2>Jenkins 这一侧</h2>
+<p>Jenkins 只负责三件事：拉代码、注入环境变量、调用 fastlane。参数化构建里暴露分支和环境两个参数，测试同学可以自己点按钮出包，不再需要找开发。</p>
+<pre class="code"><span class="code-lang">bash</span><code class="language-bash"><span class="tk-c">#!/bin/bash -l</span>
+<span class="tk-k">export</span> <span class="tk-t">LANG</span>=en_US.<span class="tk-t">UTF</span>-<span class="tk-n">8</span>
+<span class="tk-k">export</span> <span class="tk-t">LC_ALL</span>=en_US.<span class="tk-t">UTF</span>-<span class="tk-n">8</span>
+cd <span class="tk-s">"$WORKSPACE"</span>
+bundle install --path vendor/bundle
+bundle exec fastlane beta env:<span class="tk-s">"$BUILD_ENV"</span>
+</code></pre>
+<p>两个坑：一是必须设置 UTF-8 的 locale，否则 fastlane 解析 xcodebuild 输出时会因为中文路径崩掉；二是 fastlane 版本一定要用 Gemfile 锁住，用 <code>bundle exec</code> 调用。fastlane 更新很频繁，某次自动升级后 <code>gym</code> 的一个参数行为变了，开发机和 CI 打出来的包表现不一致，排查了半天。</p>
+
+<h2>Xcode 版本和并发构建</h2>
+<p>流水线跑稳之后，又遇到两个和机器本身有关的问题。第一个是 Xcode 版本。苹果每次大版本更新，总有同学先升级本机 Xcode，而 CI 还停在旧版本，结果本地能编过的代码在 CI 上报 Swift 语法错误，或者反过来。我们在 CI 机器上并排装多个 Xcode，按项目在 Job 里设置 <code>DEVELOPER_DIR</code> 指定用哪一个，而不是用 <code>xcode-select</code> 改全局设置，后者会影响同一台机器上的其他 Job。团队升级 Xcode 也改成统一节奏：先在 CI 上跑通，再通知大家升级本机。</p>
+<p>第二个是并发。一台 Mac mini 上同时跑两个 iOS 构建，会争抢同一个 DerivedData 目录和同一个钥匙串，出现莫名其妙的签名失败或编译缓存错乱。最简单的办法是把这台机器的执行器数量设为 1，需要并发就加机器；如果确实要在一台机器上并发，至少要给每个 Job 单独的 DerivedData 路径（<code>gym</code> 的 <code>derived_data_path</code> 参数）。对一个移动团队来说，排队几分钟远比排查偶现的签名失败便宜。</p>
+
+<h2>结论</h2>
+<p>回头看，真正解决问题的不是工具本身，而是几条约束：证书只有一个来源，构建号不允许人改，环境差异全部收敛到 Configuration 里，CI 和本地执行同一条 lane。工具只是让这些约束执行起来不费力。现在新人入职装好 Xcode，<code>bundle exec fastlane match development --readonly</code> 一条命令就能真机调试，测试同学一天自己出十几个包也不需要打扰任何开发，这就够了。</p>
+      </div>
+    </article>
+    <nav class="pager" aria-label="上一篇 / 下一篇"><a class="pager-prev" href="/2017/09/05/理解Swift中struct和class在不同情况下性能的差异/"><span>← 更早</span>理解 Swift 中 struct 和 class 在不同情况下性能的差异</a><a class="pager-next" href="/2019/03/22/im-sdk-message-reliability/"><span>更新 →</span>自研 IM SDK 的消息可靠性：ID、ACK、重传与离线同步</a></nav>
+  </main>
+  <footer class="site-foot">
+    <p class="site-foot-name">Harris Han</p>
+    <p class="site-foot-tag">iOS, smart contracts &amp; on-chain payments.</p>
+    <nav class="site-foot-links" aria-label="联系方式"><a href="https://github.com/HarrisHan" target="_blank" rel="noreferrer me">GitHub ↗</a><a href="mailto:harrishanhui@gmail.com">Email</a><a href="/atom.xml">RSS</a></nav>
+  </footer>
+</body>
+</html>

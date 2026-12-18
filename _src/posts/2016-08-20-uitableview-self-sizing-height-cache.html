@@ -1,0 +1,109 @@
+<!--
+{"title": "UITableView 自适应高度：从手动计算到 Auto Layout 高度缓存", "date": "2016-08-20", "slug": "uitableview-self-sizing-height-cache", "tags": ["iOS", "UITableView", "Auto Layout", "性能"], "summary": "从手动算高度到 iOS 8 的自适应 Cell，再到离屏模板 Cell 加高度缓存，记录缓存怎么失效、滚动卡顿怎么排查。"}
+-->
+<p>最近在做一个信息流列表页，Cell 里有标题、可变行数的正文、0~9 张图片和一排操作按钮。需求很普通，但列表一长，滚动时就能明显感觉到掉帧，快速往回滑时还会出现"跳一下"的现象。这篇把我这段时间在 Cell 高度这件事上踩过的坑整理一下，从最早的手动计算讲到现在项目里用的 Auto Layout + 高度缓存方案。</p>
+
+<h2>三种算高度的思路</h2>
+<p>UITableView 要知道每一行的高度，才能算出 contentSize 和每个 Cell 的 frame。给它高度的方式大致有三种：</p>
+<ul>
+<li><strong>手动计算</strong>：在 <code>tableView:heightForRowAtIndexPath:</code> 里用 <code>boundingRectWithSize:options:attributes:context:</code> 算文字高度，再把图片、间距加起来。性能最好，但布局逻辑写了两份（一份在 layoutSubviews，一份在算高度），改 UI 时极易对不上。</li>
+<li><strong>iOS 8 自适应 Cell</strong>：设置 <code>estimatedRowHeight</code>，<code>rowHeight = UITableViewAutomaticDimension</code>，Cell 的 contentView 从上到下约束完整，系统自己算。写起来最省事。</li>
+<li><strong>离屏模板 Cell + 缓存</strong>：用一个不上屏的 Cell 填数据，调 <code>systemLayoutSizeFittingSize:</code> 拿到高度，然后按数据缓存起来。开源的 UITableView+FDTemplateLayoutCell 就是这个思路。</li>
+</ul>
+<p>我们一开始用的是第二种，问题也正是从这里开始的。</p>
+
+<h2>UITableViewAutomaticDimension 为什么会卡</h2>
+<p>先说清楚 estimatedRowHeight 到底做了什么。不设置预估高度时，reloadData 之后 UITableView 会把所有行的 heightForRow 都问一遍，一千行就问一千次，因为它要一次性算出准确的 contentSize。设置了预估高度后，系统先用预估值撑出 contentSize，只有某一行即将显示时才去问它的真实高度，然后修正 contentSize。这就是"延迟计算"，首屏会快很多。</p>
+<p>但自适应 Cell 的真实高度是怎么来的？是系统把 Cell 配好数据后跑一遍 Auto Layout 求解。Auto Layout 底层是 Cassowary 线性约束求解，约束越多、层级越深，求解越慢。我们这个 Cell 有九宫格图片，约束数量轻松上百个。关键是系统并不会替你缓存这个结果：一行滑出屏幕再滑回来，又会重新求解一次。快速滑动时主线程一帧 16.7ms 的预算里，一大块被约束求解吃掉了。</p>
+<p>"跳一下"的问题则来自预估值不准。往下滑时，新出现的行用真实高度替换预估高度，contentSize 被修正，但这时修正发生在可视区下方，用户看不出来。往回滑时，上方的行如果之前没算过（或者 Cell 复用后系统丢掉了），真实高度和预估值差得多，contentOffset 就要跟着调整，视觉上就是内容突然跳动。预估值和真实值差距越大越明显。</p>
+
+<h2>离屏模板 Cell 计算高度</h2>
+<p>我最后的方案是：每种 Cell 类型持有一个不加到视图层级里的模板 Cell，用它来算高度，结果按数据缓存。核心代码如下：</p>
+<pre><code class="language-objc">- (CGFloat)heightForFeed:(FeedItem *)item {
+    static FeedCell *templateCell = nil;
+    static NSLayoutConstraint *widthConstraint = nil;
+    if (!templateCell) {
+        templateCell = [self.tableView dequeueReusableCellWithIdentifier:@"FeedCell"];
+        // contentView 默认用 autoresizing，这里改成纯约束，并钉死宽度
+        templateCell.contentView.translatesAutoresizingMaskIntoConstraints = NO;
+        widthConstraint = [NSLayoutConstraint constraintWithItem:templateCell.contentView
+                                                       attribute:NSLayoutAttributeWidth
+                                                       relatedBy:NSLayoutRelationEqual
+                                                          toItem:nil
+                                                       attribute:NSLayoutAttributeNotAnAttribute
+                                                      multiplier:1.0
+                                                        constant:0];
+        [templateCell.contentView addConstraint:widthConstraint];
+    }
+
+    [templateCell prepareForReuse];
+    [templateCell configureWithItem:item];
+
+    widthConstraint.constant = CGRectGetWidth(self.tableView.bounds);
+    CGSize size = [templateCell.contentView systemLayoutSizeFittingSize:UILayoutFittingCompressedSize];
+    // 分割线占 1 像素，按需加上
+    return size.height + 1.0 / [UIScreen mainScreen].scale;
+}
+</code></pre>
+<p>这里有几个细节值得说一下：</p>
+<ul>
+<li><strong>一定要钉宽度</strong>。模板 Cell 不在视图层级里，宽度默认是 320（xib 里的宽度），多行 UILabel 会按这个宽度折行，算出来的高度在 Plus 机型上偏大。直接对 contentView 加一个宽度约束最稳。</li>
+<li><strong>多行 UILabel 的 preferredMaxLayoutWidth</strong>。iOS 8 之后在 xib 里勾 Automatic 就行，但我们还要兼容 iOS 7，那边必须手动设置 <code>preferredMaxLayoutWidth</code>，否则 systemLayoutSizeFittingSize 会按单行算。我在 Cell 的 configure 方法里根据宽度把它算好赋值。</li>
+<li><strong>accessoryView 会挤占宽度</strong>。如果 Cell 带了 accessoryType，contentView 的实际宽度要减掉 accessory 的宽度和边距，否则高度又会算偏。我们的信息流没有 accessory，就没处理。</li>
+<li>如果 Cell 是纯代码写的、没有完整的上下约束链，systemLayoutSizeFittingSize 会返回 0 或者一个奇怪的值，控制台通常还会伴随一串 Unable to simultaneously satisfy constraints。遇到这种先把约束链补完整再说。</li>
+</ul>
+
+<h2>高度缓存与失效</h2>
+<p>算高度只是一半，另一半是缓存。最直觉的做法是按 indexPath 缓存，FDTemplateLayoutCell 也提供了这种模式，并且 hook 了 insert/delete/move 等方法来同步调整缓存。但在我们这个场景里，列表会下拉刷新在顶部插入新数据，也会因为删除、屏蔽某条内容而改变位置，按 indexPath 缓存需要处处小心。我最后选的是按数据的唯一标识缓存：</p>
+<pre><code class="language-objc">@interface FeedHeightCache : NSObject
+@property (nonatomic, assign) CGFloat cachedWidth;
+@property (nonatomic, strong) NSMutableDictionary&lt;NSString *, NSNumber *&gt; *heights;
+@end
+
+- (CGFloat)tableView:(UITableView *)tableView heightForRowAtIndexPath:(NSIndexPath *)indexPath {
+    FeedItem *item = self.items[indexPath.row];
+    CGFloat width = CGRectGetWidth(tableView.bounds);
+
+    // 宽度变了（横竖屏、分屏），全部作废
+    if (self.heightCache.cachedWidth != width) {
+        [self.heightCache.heights removeAllObjects];
+        self.heightCache.cachedWidth = width;
+    }
+
+    NSString *key = [NSString stringWithFormat:@"%@-%ld", item.itemID, (long)item.version];
+    NSNumber *cached = self.heightCache.heights[key];
+    if (cached) {
+        return cached.doubleValue;
+    }
+    CGFloat height = [self heightForFeed:item];
+    self.heightCache.heights[key] = @(height);
+    return height;
+}
+</code></pre>
+<p>缓存什么时候失效，是这个方案里最容易出 bug 的地方。我梳理出来的几种情况：</p>
+<ol>
+<li><strong>数据本身变了</strong>。比如点赞后操作栏多出一行"xx 等人赞过"，或者展开全文。我给模型加了一个 version 字段，内容变化时自增，key 里带上 version，旧的缓存自然就不命中了。没有 version 的话，也可以在修改数据的地方显式 remove 对应的 key。</li>
+<li><strong>宽度变了</strong>。iPad 横竖屏切换、iOS 9 的 Split View 都会改变 tableView 宽度。上面代码里用 cachedWidth 判断，宽度一变全部清空。</li>
+<li><strong>字体变了</strong>。如果支持动态字体（Dynamic Type），要监听 <code>UIContentSizeCategoryDidChangeNotification</code>，收到后清空缓存并 reloadData。</li>
+<li><strong>异步加载的图片改变了尺寸</strong>。如果图片区域的高度取决于图片的真实宽高比，而宽高比要等图片下载完才知道，那就不应该在下载完后再去改高度，否则会频繁触发 reload。我们让服务端在数据里直接下发图片宽高，布局时就能确定，这比客户端任何补救手段都靠谱。</li>
+</ol>
+<p>数据变化后刷新单行高度，不要用 reloadData，用下面这个组合，它只会重新问高度并带动画调整，不会重建 Cell：</p>
+<pre><code class="language-objc">[self.heightCache.heights removeObjectForKey:oldKey];
+[self.tableView beginUpdates];
+[self.tableView endUpdates];
+</code></pre>
+
+<h2>预估高度要不要留</h2>
+<p>有了缓存之后，我仍然保留了 estimatedRowHeight，但把值设成了一个比较接近平均值的数（我们是统计了一批真实数据的平均高度，取个整）。这样首屏不需要把所有行算一遍，同时因为预估值接近真实值，跳动幅度也小了很多。如果列表不长（几十行以内），也可以干脆不设预估高度，直接全量算一遍并缓存，滚动条长度从一开始就是准的，体验反而更好。</p>
+<p>另外一个小技巧：可以在拿到数据后，在主线程空闲时提前把后面若干行的高度算好塞进缓存。我是在 <code>scrollViewDidEndDecelerating:</code> 里预算当前可视区之后 20 行，这时用户刚停下来，不影响滑动。注意 Auto Layout 和 UIKit 都只能在主线程用，不要想着把模板 Cell 扔到后台线程去算。</p>
+
+<h2>卡顿是怎么排查的</h2>
+<p>改之前我先确认卡顿到底是不是高度计算导致的，免得白忙一场。方法是真机连 Instruments：</p>
+<ul>
+<li><strong>Core Animation</strong> 模板看实时帧率，快速滑动时我们的列表在 iPhone 5s 上掉到 40 帧左右。顺手打开 Color Blended Layers 和 Color Offscreen-Rendered，看有没有大面积混合和离屏渲染——圆角头像加 masksToBounds 就是一个常见的离屏渲染源，这是另一个问题，这里不展开。</li>
+<li><strong>Time Profiler</strong> 勾选 Separate by Thread 和 Hide System Libraries，看主线程的热点。改之前 <code>-[NSISEngine ...]</code> 一类约束引擎的调用和 <code>systemLayoutSizeFittingSize:</code> 占了相当大的比例，基本坐实了是布局求解的问题。</li>
+</ul>
+<p>加上缓存后，滑回已经看过的区域时高度计算的开销直接归零，Time Profiler 里约束求解的占比只剩首次出现的那几行。剩下的耗时主要在 Cell 的 configure 里，比如富文本的生成，这部分我也顺手做了缓存。</p>
+
+<h2>小结</h2>
+<p>UITableViewAutomaticDimension 解决的是"写起来麻烦"的问题，不是性能问题。Cell 结构简单时直接用它没毛病；Cell 复杂、列表很长时，离屏模板 Cell 加上按数据标识的高度缓存是一个性价比很高的方案。真正要花心思的是缓存失效：内容、宽度、字体这三类变化想清楚了，大部分高度错乱的 bug 都不会出现。最后提醒一句，动手优化前先用 Instruments 确认瓶颈在哪，别凭感觉改。</p>

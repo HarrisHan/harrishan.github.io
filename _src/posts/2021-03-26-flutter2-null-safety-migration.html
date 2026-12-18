@@ -1,0 +1,81 @@
+<!--
+{"title": "Flutter 2 空安全迁移实录", "date": "2021-03-26", "slug": "flutter2-null-safety-migration", "tags": ["Flutter", "Dart", "空安全"], "summary": "Flutter 2 发布后我们把基础库迁到空安全的过程：依赖升级顺序、dart migrate 的用法、late 与 ! 的取舍，以及混合模式下怎么跑。"}
+-->
+<p>3 月初 Flutter 2 发布，Dart 2.12 的健全空安全（sound null safety）正式进入 stable。我们手上有一套内部 Flutter 基础库（网络、存储、路由、通用组件），被好几个业务模块依赖。这三周的主要工作就是把基础库迁移到空安全。记录一下顺序、工具和一些取舍。</p>
+
+<h2>先搞清楚：为什么必须按依赖顺序迁移</h2>
+<p>空安全的迁移是自底向上的。一个包要迁移到空安全，它依赖的所有包最好都已经迁移完成，否则对那些包的 API，你无法知道返回值是否可能为 null，只能猜。官方的建议也是等依赖迁移完再迁自己。</p>
+<p>所以第一步不是改代码，而是盘点依赖：</p>
+<pre><code class="language-bash">flutter upgrade                       # 升到 Flutter 2 / Dart 2.12
+dart pub outdated --mode=null-safety  # 列出每个依赖是否有空安全版本
+</code></pre>
+<p>输出会告诉你每个依赖当前版本、可升级到的最新空安全版本。我们的情况是常用的官方包和大部分热门三方包在 3 月初都已经发布了空安全版本（很多是 prerelease 转正），少数几个停止维护的包没有。对这几个包的处理是：能替换就替换，不能替换的 fork 一份自己迁移。</p>
+<p>然后根据内部包之间的依赖关系排出顺序：工具函数和模型层最先，然后是存储和网络，最后是 UI 组件和路由。每迁完一个包就发布一个新的大版本号，上层包再升级依赖。</p>
+
+<h2>dart migrate：工具能做什么，不能做什么</h2>
+<p>依赖准备好后，在包目录下运行：</p>
+<pre><code class="language-bash">dart migrate
+</code></pre>
+<p>它会分析整个包的代码，推断每个类型是否可空，然后启动一个本地网页展示建议的修改。每处修改都能看到推理原因，比如“这个参数在某处被传入了 null，所以推断为可空”。</p>
+<p>工具最有价值的地方是这些推理链。最常见的情况是：工具建议某个字段为可空，追溯原因发现只是某个测试用例里传了 null，或者某个早已废弃的调用点。这时不要直接接受建议，而是在源码里加<strong>提示标记</strong>告诉工具你的意图：</p>
+<pre><code class="language-dart">class ApiResponse {
+  final int code;
+  final String message;
+  final Map&lt;String, dynamic&gt;/*?*/ data;   // 告诉工具：data 可空
+
+  ApiResponse(this.code, this.message, this.data);
+
+  // 告诉工具：走到这里时 data 一定非空，迁移后会变成 data!['traceId']
+  String get traceId =&gt; data/*!*/['traceId'] as String;
+}
+</code></pre>
+<p><code>/*?*/</code> 和 <code>/*!*/</code> 只是给迁移工具看的注释，加完重新运行，推断结果会沿着依赖链重新计算。我们一般是先通读一遍工具的建议，挑出不符合业务语义的地方加提示，重跑两三轮，满意了再点“应用迁移”。直接一键全部接受的话，会得到一个到处都是 <code>?</code> 和 <code>!</code> 的代码库，能编译但失去了空安全的意义。</p>
+
+<h2>late 和 ! 的取舍</h2>
+<p>迁移中最纠结的是两类“我知道它不为空，但编译器不知道”的场景。</p>
+<p>第一类是延迟初始化的字段，典型的是 <code>State</code> 里在 <code>initState</code> 中赋值的控制器。这时用 <code>late</code> 比声明成可空再到处加 <code>!</code> 好得多：</p>
+<pre><code class="language-dart">class _SearchPageState extends State&lt;SearchPage&gt; {
+  late final TextEditingController _controller;
+  late final StreamSubscription&lt;String&gt; _sub;
+
+  @override
+  void initState() {
+    super.initState();
+    _controller = TextEditingController();
+    _sub = widget.queries.listen(_onQuery);
+  }
+
+  @override
+  void dispose() {
+    _sub.cancel();
+    _controller.dispose();
+    super.dispose();
+  }
+}
+</code></pre>
+<p>第二类是“逻辑上不为空”的返回值，比如从 Map 里按已知 key 取值、或者 <code>firstWhere</code> 一定找得到。这时用 <code>!</code>。</p>
+<p>我们定下的规则是：</p>
+<ul>
+<li><code>late</code> 用于<strong>生命周期上保证</strong>会被初始化的字段，并且初始化发生在单一、明确的位置；</li>
+<li><code>!</code> 只用于<strong>局部可证明</strong>不为空的表达式，最好紧跟一个判断或者有注释说明为什么不为空；</li>
+<li>对外的 API 一律不能把不确定性甩给调用方：要么参数是 <code>required</code> 非空，要么显式可空并在文档里写清楚 null 的含义；</li>
+<li>Code Review 时 <code>!</code> 是重点检查对象。</li>
+</ul>
+<p>要意识到 <code>late</code> 和 <code>!</code> 都是把编译期检查换成运行时检查，用错了仍然会崩溃，只是报错从 <code>NoSuchMethodError</code> 变成了 <code>LateInitializationError</code> 或者 “Null check operator used on a null value”。迁移后第一周的测试包里，我们就收到了几个后者，基本都是网络模型里对服务端字段过于自信地加了 <code>!</code>。后来对模型层统一改成：服务端字段在解析时就处理缺省值，模型对外暴露非空类型，不在业务代码里散落 <code>!</code>。</p>
+
+<h2>混合模式：迁移期间怎么跑</h2>
+<p>迁移不可能一夜完成，总会有一段时间是“部分代码迁了、部分没迁”。Dart 支持混合模式运行（unsound null safety）：</p>
+<ul>
+<li>没迁移的文件可以在文件顶部加 <code>// @dart=2.9</code> 保持旧语义；</li>
+<li>运行模式由入口 <code>main()</code> 所在的库决定：入口没迁移，就自动以非健全模式运行；入口已迁移但依赖里还有没迁移的库，编译直接报错，需要显式加 <code>--no-sound-null-safety</code>；</li>
+<li>非健全模式下，空安全的类型检查在已迁移代码内部生效，但跨越新旧代码边界时不做保证。</li>
+</ul>
+<pre><code class="language-bash">flutter run --no-sound-null-safety
+flutter test --no-sound-null-safety
+flutter build ios --no-sound-null-safety
+</code></pre>
+<p>我们把这个参数加到了 CI 的构建脚本里，作为过渡期配置，并且在看板上挂了一个任务：所有包迁移完成后删掉它。只有删掉之后，才能真正享受到健全空安全带来的保证，以及编译器基于非空信息做的一些优化。</p>
+<p>另一个细节：基础库的业务方升级时，<code>pubspec.yaml</code> 里的 SDK 约束要改成 <code>sdk: "&gt;=2.12.0 &lt;3.0.0"</code>，这个下限决定了包是否被视为空安全代码。漏改的话，代码里用了 <code>late</code>、<code>required</code> 会直接报语法错误，错误信息并不直观。</p>
+
+<h2>小结</h2>
+<p>空安全迁移的工作量大头不在改语法，而在重新审视每个 API 的契约：这个值到底能不能为 null，为 null 意味着什么。工具能帮你推断，但不能替你决定。按依赖顺序自底向上、给工具加提示而不是盲目接受、限制 <code>!</code> 的使用范围，这三点做到，迁移后的代码会比迁移前清晰不少。</p>
