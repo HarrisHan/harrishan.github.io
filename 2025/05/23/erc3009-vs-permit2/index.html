@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2025-05-23">2025.05.23</time><span>·</span><a href="/archives/#dcs">DCS Card Centre 时期</a><span>·</span>约 13 分钟</p>
+        <p class="post-meta"><time datetime="2025-05-23">2025.05.23</time><span>·</span><a href="/tags/#web3">智能合约与链上服务</a><span>·</span>约 13 分钟</p>
         <h1>ERC-3009 transferWithAuthorization 与 Permit2 怎么选</h1>
         <p class="post-dek">ERC-3009 和 Permit2 怎么选、随机 nonce 怎么生成，以及为什么要用 receiveWithAuthorization。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#Web3">Web3</a><a class="tag" href="/tags/#Solidity">Solidity</a><a class="tag" href="/tags/#USDC">USDC</a><a class="tag" href="/tags/#安全">安全</a></p>
+        <p class="post-tags"><span class="tag">Web3</span><span class="tag">Solidity</span><span class="tag">USDC</span><span class="tag">安全</span></p>
       </header>
       <div class="prose">
 <p>去年把收款改成 Permit2 签名授权之后，用户体验好了很多，但有一个问题一直没解决：用户第一次用某个币付款时，还是得先给 Permit2 发一笔 approve。对稳定币收款来说，大部分流量其实集中在 USDC 上，而 USDC 本身就支持另一套签名转账标准 ERC-3009，完全不需要 approve。于是这阵子我们给 USDC 单独加了一条 ERC-3009 的通道。这篇记录一下两者的差别和选型思路，重点讲一个很容易踩的坑：抢跑。</p>

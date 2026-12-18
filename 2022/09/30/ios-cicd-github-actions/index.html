@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2022-09-30">2022.09.30</time><span>·</span><a href="/archives/#binanceus">Binance.US 时期</a><span>·</span>约 13 分钟</p>
+        <p class="post-meta"><time datetime="2022-09-30">2022.09.30</time><span>·</span><a href="/tags/#engineering">移动端工程化</a><span>·</span>约 13 分钟</p>
         <h1>用 GitHub Actions 重做 iOS CI/CD：缓存、签名与 TestFlight 自动上传</h1>
         <p class="post-dek">把 iOS 构建迁到 GitHub Actions：runner 选择、SPM 缓存、证书密钥管理和 TestFlight 自动上传。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#CI/CD">CI/CD</a><a class="tag" href="/tags/#GitHub Actions">GitHub Actions</a></p>
+        <p class="post-tags"><span class="tag">iOS</span><span class="tag">CI/CD</span><span class="tag">GitHub Actions</span></p>
       </header>
       <div class="prose">
 <p>我们团队之前的 iOS 构建跑在一台放在办公室角落的 Mac mini 上，装着自托管的 CI，平时没人管，一出问题就是证书过期、磁盘满了、Xcode 版本被谁手动升了。这两个月我把整条流水线迁到了 GitHub Actions 的托管 macOS runner 上，代码本来就在 GitHub，PR 检查、合并后打包、传 TestFlight 全在一个地方完成。这篇把关键的几块拆开讲。</p>

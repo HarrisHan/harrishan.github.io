@@ -3,12 +3,12 @@
 <head>
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width, initial-scale=1">
-  <title>标签 — Harris Han</title>
+  <title>主题 — Harris Han</title>
   <meta name="description" content="Harris Han 的技术博客：从 iOS 相机、视频到 Web3 钱包、智能合约与链上支付，记录实现细节、性能取舍和踩过的坑。">
   <meta name="author" content="Harris Han">
   <link rel="canonical" href="https://harrishan.github.io/tags/">
   <meta property="og:site_name" content="Harris Han">
-  <meta property="og:title" content="标签">
+  <meta property="og:title" content="主题">
   <meta property="og:description" content="Harris Han 的技术博客：从 iOS 相机、视频到 Web3 钱包、智能合约与链上支付，记录实现细节、性能取舍和踩过的坑。">
   <meta property="og:url" content="https://harrishan.github.io/tags/">
   <link rel="icon" type="image/svg+xml" href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 64 64'%3E%3Crect width='64' height='64' rx='12' fill='%231d1d1b'/%3E%3Cpath d='M18 17v30M46 17v30M18 32h28' stroke='%23f2eee6' stroke-width='7'/%3E%3Ccircle cx='47' cy='17' r='6' fill='%23c84a32'/%3E%3C/svg%3E">
@@ -23,19 +23,69 @@
   </header>
   <main id="main" class="shell">
     <section class="page-head">
-      <p class="eyebrow">Tags</p>
-      <h1>标签</h1>
-      <nav class="tag-cloud" aria-label="标签"><a class="tag" href="#iOS">iOS <span>19</span></a><a class="tag" href="#Swift">Swift <span>7</span></a><a class="tag" href="#Web3">Web3 <span>7</span></a><a class="tag" href="#AVFoundation">AVFoundation <span>4</span></a><a class="tag" href="#Objective-C">Objective-C <span>4</span></a><a class="tag" href="#安全">安全 <span>4</span></a><a class="tag" href="#CI/CD">CI/CD <span>3</span></a><a class="tag" href="#Solidity">Solidity <span>3</span></a><a class="tag" href="#性能">性能 <span>3</span></a><a class="tag" href="#Flutter">Flutter <span>2</span></a><a class="tag" href="#Java">Java <span>2</span></a><a class="tag" href="#后端">后端 <span>2</span></a><a class="tag" href="#性能优化">性能优化 <span>2</span></a><a class="tag" href="#短视频">短视频 <span>2</span></a><a class="tag" href="#Apple Pay">Apple Pay <span>1</span></a><a class="tag" href="#Auto Layout">Auto Layout <span>1</span></a><a class="tag" href="#CocoaPods">CocoaPods <span>1</span></a><a class="tag" href="#Dart">Dart <span>1</span></a><a class="tag" href="#EIP-7702">EIP-7702 <span>1</span></a><a class="tag" href="#Ethereum">Ethereum <span>1</span></a><a class="tag" href="#Fastlane">Fastlane <span>1</span></a><a class="tag" href="#GPUImage">GPUImage <span>1</span></a><a class="tag" href="#GitHub Actions">GitHub Actions <span>1</span></a><a class="tag" href="#HLS">HLS <span>1</span></a><a class="tag" href="#IM">IM <span>1</span></a><a class="tag" href="#OpenGL ES">OpenGL ES <span>1</span></a><a class="tag" href="#Permit2">Permit2 <span>1</span></a><a class="tag" href="#Redis">Redis <span>1</span></a><a class="tag" href="#SwiftUI">SwiftUI <span>1</span></a><a class="tag" href="#UITableView">UITableView <span>1</span></a><a class="tag" href="#USDC">USDC <span>1</span></a><a class="tag" href="#工程化">工程化 <span>1</span></a><a class="tag" href="#支付">支付 <span>1</span></a><a class="tag" href="#架构">架构 <span>1</span></a><a class="tag" href="#模块化">模块化 <span>1</span></a><a class="tag" href="#滤镜">滤镜 <span>1</span></a><a class="tag" href="#相机">相机 <span>1</span></a><a class="tag" href="#空安全">空安全 <span>1</span></a></nav>
+      <p class="eyebrow">Topics</p>
+      <h1>主题</h1>
+      <nav class="tag-cloud" aria-label="主题"><a class="tag" href="#web3">智能合约与链上服务 <span>5</span></a><a class="tag" href="#wallet">钱包与支付 <span>3</span></a><a class="tag" href="#media">相机与音视频 <span>5</span></a><a class="tag" href="#engineering">移动端工程化 <span>4</span></a><a class="tag" href="#swift">Swift 与 UI 性能 <span>5</span></a><a class="tag" href="#im">IM、Flutter 与服务端 <span>4</span></a></nav>
     </section>
-    <section class="era-group" id="iOS">
-      <header class="era-head"><h2>iOS</h2><p class="era-role">19 篇</p></header>
+    <section class="era-group" id="web3">
+      <header class="era-head"><h2>智能合约与链上服务</h2><p class="era-role">签名授权、EIP-7702、到账核验、后端发交易 · 5 篇</p></header>
+      <div class="note-list">
+      <a class="note" href="/2026/09/04/java-tx-sender-nonce-gas/">
+        <time datetime="2026-09-04">2026.09.04</time>
+        <div>
+          <h3>Java 后端发链上交易：nonce、gas、卡单替换与结果未知</h3>
+          <p>后端发交易的难点在状态管理：并发 nonce、EIP-1559 定价、卡单替换，以及结果未知时绝不换 nonce 重发。</p>
+          <p class="note-meta"><span>Java</span><span>Web3</span><span>后端</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2026/04/10/onchain-receipt-verification/">
+        <time datetime="2026-04-10">2026.04.10</time>
+        <div>
+          <h3>链上到账核验：事件日志里到底该信哪些字段</h3>
+          <p>到账核验该校验哪些字段：合约地址白名单、topic0 与 topics 数量、确认数和幂等键，防伪造代币与假到账。</p>
+          <p class="note-meta"><span>Web3</span><span>Java</span><span>安全</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2025/10/17/eip7702-delegation/">
+        <time datetime="2025-10-17">2025.10.17</time>
+        <div>
+          <h3>EIP-7702 上线之后：EOA 临时委托合约代码能做什么</h3>
+          <p>Pectra 之后 EOA 可以委托合约代码。讲清 type 4 交易机制、批量调用与代付 gas，以及委托合约的安全边界。</p>
+          <p class="note-meta"><span>Web3</span><span>Solidity</span><span>EIP-7702</span><span>安全</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2025/05/23/erc3009-vs-permit2/">
+        <time datetime="2025-05-23">2025.05.23</time>
+        <div>
+          <h3>ERC-3009 transferWithAuthorization 与 Permit2 怎么选</h3>
+          <p>ERC-3009 和 Permit2 怎么选、随机 nonce 怎么生成，以及为什么要用 receiveWithAuthorization。</p>
+          <p class="note-meta"><span>Web3</span><span>Solidity</span><span>USDC</span><span>安全</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2024/11/15/eip712-permit2/">
+        <time datetime="2024-11-15">2024.11.15</time>
+        <div>
+          <h3>EIP-712 与 Permit2：用签名替代 approve 的支付授权</h3>
+          <p>从 EIP-712 结构化签名讲起，拆开 Permit2 的两种授权模式，以及 nonce、过期时间和接入时的坑。</p>
+          <p class="note-meta"><span>Web3</span><span>Solidity</span><span>Permit2</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      </div>
+    </section>
+    <section class="era-group" id="wallet">
+      <header class="era-head"><h2>钱包与支付</h2><p class="era-role">密钥安全、交易状态追踪、Apple Pay · 3 篇</p></header>
       <div class="note-list">
       <a class="note" href="/2024/03/08/onchain-tx-status-tracking/">
         <time datetime="2024-03-08">2024.03.08</time>
         <div>
           <h3>App 里的链上交易状态追踪：nonce、替换加速、确认数与重组</h3>
           <p>钱包发出 EVM 交易后，如何管理 nonce、处理加速取消、判断确认与重组，并展示给用户。</p>
-          <p class="note-meta"><span class="note-era">Binance.US</span><span>Web3</span><span>iOS</span><span>Ethereum</span></p>
+          <p class="note-meta"><span>Web3</span><span>iOS</span><span>Ethereum</span></p>
         </div>
         <span class="note-arrow" aria-hidden="true">↗</span>
       </a>
@@ -44,7 +94,7 @@
         <div>
           <h3>移动端 Web3 钱包的密钥安全：从助记词到 Secure Enclave 包裹密钥</h3>
           <p>iOS 自托管钱包怎么存私钥：BIP-39/32/44 派生、Keychain 访问控制和 Secure Enclave 包裹密钥方案。</p>
-          <p class="note-meta"><span class="note-era">Binance.US</span><span>iOS</span><span>Web3</span><span>安全</span></p>
+          <p class="note-meta"><span>iOS</span><span>Web3</span><span>安全</span></p>
         </div>
         <span class="note-arrow" aria-hidden="true">↗</span>
       </a>
@@ -53,43 +103,21 @@
         <div>
           <h3>iOS 接入 Apple Pay：从 Merchant ID 到支付令牌落到后端</h3>
           <p>iOS 接入 Apple Pay 的完整链路：证书配置、PassKit 流程、令牌原样传给后端，以及测试与审核经验。</p>
-          <p class="note-meta"><span class="note-era">Binance.US</span><span>iOS</span><span>Apple Pay</span><span>支付</span></p>
+          <p class="note-meta"><span>iOS</span><span>Apple Pay</span><span>支付</span></p>
         </div>
         <span class="note-arrow" aria-hidden="true">↗</span>
       </a>
-      <a class="note" href="/2022/09/30/ios-cicd-github-actions/">
-        <time datetime="2022-09-30">2022.09.30</time>
-        <div>
-          <h3>用 GitHub Actions 重做 iOS CI/CD：缓存、签名与 TestFlight 自动上传</h3>
-          <p>把 iOS 构建迁到 GitHub Actions：runner 选择、SPM 缓存、证书密钥管理和 TestFlight 自动上传。</p>
-          <p class="note-meta"><span class="note-era">Binance.US</span><span>iOS</span><span>CI/CD</span><span>GitHub Actions</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2022/04/22/swiftui-production-project-from-scratch/">
-        <time datetime="2022-04-22">2022.04.22</time>
-        <div>
-          <h3>SwiftUI 从零搭一个生产项目：iOS 15 基线下的状态管理、网络层与 UIKit 边界</h3>
-          <p>以 iOS 15 为基线从零起一个 SwiftUI 项目：单向数据流、async/await 网络层，以及哪些地方留给 UIKit。</p>
-          <p class="note-meta"><span class="note-era">Binance.US</span><span>iOS</span><span>SwiftUI</span><span>Swift</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
+      </div>
+    </section>
+    <section class="era-group" id="media">
+      <header class="era-head"><h2>相机与音视频</h2><p class="era-role">自定义相机、实时滤镜、短视频、播放器 · 5 篇</p></header>
+      <div class="note-list">
       <a class="note" href="/2021/12/10/vertical-feed-player-pool-design/">
         <time datetime="2021-12-10">2021.12.10</time>
         <div>
           <h3>竖屏短视频 Feed 的播放器设计：复用池、预加载与边下边播</h3>
           <p>在一个视频 App 里做竖屏上下滑 Feed：用播放器池控制实例和解码器数量，预加载下一条，选对切换时机，再用 AVAssetResourceLoaderDelegate 做边下边播缓存。</p>
-          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>AVFoundation</span><span>短视频</span><span>性能优化</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2021/11/19/new-ios-app-infrastructure-checklist/">
-        <time datetime="2021-11-19">2021.11.19</time>
-        <div>
-          <h3>从零启动一个新 App 的工程基建清单</h3>
-          <p>从零搭一个新 iOS App 时第一个月该先做的工程基建：项目结构、依赖管理选型、网络层、日志与崩溃收集、CI 与发版流程。</p>
-          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>Swift</span><span>CI/CD</span><span>工程化</span></p>
+          <p class="note-meta"><span>iOS</span><span>AVFoundation</span><span>短视频</span><span>性能优化</span></p>
         </div>
         <span class="note-arrow" aria-hidden="true">↗</span>
       </a>
@@ -98,7 +126,57 @@
         <div>
           <h3>AVPlayer 起播优化：把 HLS 首帧耗时拆开来看</h3>
           <p>在一个视频 App 里优化 AVPlayer 起播：拆解 HLS 首帧链路，调整缓冲与等待策略，提前创建 AVURLAsset，并把首帧和卡顿埋点做准。</p>
-          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>AVFoundation</span><span>HLS</span><span>性能优化</span></p>
+          <p class="note-meta"><span>iOS</span><span>AVFoundation</span><span>HLS</span><span>性能优化</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2017/05/12/short-video-record-compose-export/">
+        <time datetime="2017-05-12">2017.05.12</time>
+        <div>
+          <h3>短视频录制与合成：AVAssetWriter 写滤镜帧、音画同步、分段拼接与导出</h3>
+          <p>分段录制短视频：AVAssetWriter 写入滤镜帧、按采集时间戳做音画同步，再用 Composition 拼接并直通导出。</p>
+          <p class="note-meta"><span>iOS</span><span>AVFoundation</span><span>短视频</span><span>Swift</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2016/11/25/gpuimage-lut-realtime-filters/">
+        <time datetime="2016-11-25">2016.11.25</time>
+        <div>
+          <h3>实时滤镜怎么做：GPUImage 滤镜链、LUT 风格滤镜与上百款滤镜的工程化</h3>
+          <p>从 GPUImage 的滤镜链讲到用 LUT 颜色查找表批量做风格滤镜，再到滤镜配置化、缩略图生成和预览时的性能与发热控制。</p>
+          <p class="note-meta"><span>iOS</span><span>GPUImage</span><span>OpenGL ES</span><span>滤镜</span><span>性能</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2016/06/17/avfoundation-custom-camera/">
+        <time datetime="2016-06-17">2016.06.17</time>
+        <div>
+          <h3>用 AVFoundation 写一个自定义相机：Session 配置、对焦曝光、方向与线程</h3>
+          <p>不用系统相机，用 AVCaptureSession 自己搭拍照页：session 线程模型、点击对焦曝光、方向处理和上线前补的坑。</p>
+          <p class="note-meta"><span>iOS</span><span>AVFoundation</span><span>相机</span><span>Objective-C</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      </div>
+    </section>
+    <section class="era-group" id="engineering">
+      <header class="era-head"><h2>移动端工程化</h2><p class="era-role">CI/CD、模块化、新项目基建 · 4 篇</p></header>
+      <div class="note-list">
+      <a class="note" href="/2022/09/30/ios-cicd-github-actions/">
+        <time datetime="2022-09-30">2022.09.30</time>
+        <div>
+          <h3>用 GitHub Actions 重做 iOS CI/CD：缓存、签名与 TestFlight 自动上传</h3>
+          <p>把 iOS 构建迁到 GitHub Actions：runner 选择、SPM 缓存、证书密钥管理和 TestFlight 自动上传。</p>
+          <p class="note-meta"><span>iOS</span><span>CI/CD</span><span>GitHub Actions</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      <a class="note" href="/2021/11/19/new-ios-app-infrastructure-checklist/">
+        <time datetime="2021-11-19">2021.11.19</time>
+        <div>
+          <h3>从零启动一个新 App 的工程基建清单</h3>
+          <p>从零搭一个新 iOS App 时第一个月该先做的工程基建：项目结构、依赖管理选型、网络层、日志与崩溃收集、CI 与发版流程。</p>
+          <p class="note-meta"><span>iOS</span><span>Swift</span><span>CI/CD</span><span>工程化</span></p>
         </div>
         <span class="note-arrow" aria-hidden="true">↗</span>
       </a>
@@ -107,25 +185,7 @@
         <div>
           <h3>在超大 App 里做业务插件：播放页周边模块的解耦方式</h3>
           <p>在一个体量很大的视频 App 里，把播放页周边的互动、推荐卡片等业务做成插件：协议注册、路由、启动期按需初始化、二进制化与编译提速的做法和坑。</p>
-          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>模块化</span><span>Objective-C</span><span>CocoaPods</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2020/09/10/flutter-add-to-app-ios/">
-        <time datetime="2020-09-10">2020.09.10</time>
-        <div>
-          <h3>Flutter add-to-app：在已有 iOS 工程里集成 Flutter 模块</h3>
-          <p>在存量 iOS 工程里接入 Flutter 模块的实践：引擎预热与复用、页面路由、Platform Channel 约定，以及包体积和编译时间的取舍。</p>
-          <p class="note-meta"><span class="note-era">Kidswant</span><span>Flutter</span><span>iOS</span><span>Swift</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2019/03/22/im-sdk-message-reliability/">
-        <time datetime="2019-03-22">2019.03.22</time>
-        <div>
-          <h3>自研 IM SDK 的消息可靠性：ID、ACK、重传与离线同步</h3>
-          <p>从客户端消息 ID、ACK 与重传、去重，到离线消息同步和本地存储顺序，拆解 IM 消息不丢不重不乱序是怎么做到的。</p>
-          <p class="note-meta"><span class="note-era">Kidswant</span><span>iOS</span><span>IM</span><span>Objective-C</span></p>
+          <p class="note-meta"><span>iOS</span><span>模块化</span><span>Objective-C</span><span>CocoaPods</span></p>
         </div>
         <span class="note-arrow" aria-hidden="true">↗</span>
       </a>
@@ -134,7 +194,21 @@
         <div>
           <h3>用 Fastlane + Jenkins 给移动团队搭持续交付</h3>
           <p>用 match 统一证书、用 lane 拆分多环境打包、用 Jenkins 串起分发，再定一套不会撞车的构建号规则。</p>
-          <p class="note-meta"><span class="note-era">Kidswant</span><span>iOS</span><span>CI/CD</span><span>Fastlane</span></p>
+          <p class="note-meta"><span>iOS</span><span>CI/CD</span><span>Fastlane</span></p>
+        </div>
+        <span class="note-arrow" aria-hidden="true">↗</span>
+      </a>
+      </div>
+    </section>
+    <section class="era-group" id="swift">
+      <header class="era-head"><h2>Swift 与 UI 性能</h2><p class="era-role">值类型、混编、列表性能、SwiftUI · 5 篇</p></header>
+      <div class="note-list">
+      <a class="note" href="/2022/04/22/swiftui-production-project-from-scratch/">
+        <time datetime="2022-04-22">2022.04.22</time>
+        <div>
+          <h3>SwiftUI 从零搭一个生产项目：iOS 15 基线下的状态管理、网络层与 UIKit 边界</h3>
+          <p>以 iOS 15 为基线从零起一个 SwiftUI 项目：单向数据流、async/await 网络层，以及哪些地方留给 UIKit。</p>
+          <p class="note-meta"><span>iOS</span><span>SwiftUI</span><span>Swift</span></p>
         </div>
         <span class="note-arrow" aria-hidden="true">↗</span>
       </a>
@@ -143,7 +217,7 @@
         <div>
           <h3>理解 Swift 中 struct 和 class 在不同情况下性能的差异</h3>
           <p>从内存分配、引用计数和方法派发三个维度，理解值类型与引用类型的真实成本。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>Swift</span><span>性能</span></p>
+          <p class="note-meta"><span>iOS</span><span>Swift</span><span>性能</span></p>
         </div>
         <span class="note-arrow" aria-hidden="true">↗</span>
       </a>
@@ -152,16 +226,7 @@
         <div>
           <h3>如何自己实现值类型的 Copy-On-Write</h3>
           <p>从一个具体实现出发，理解写时复制如何兼顾值语义和存储效率。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>Swift</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2017/05/12/short-video-record-compose-export/">
-        <time datetime="2017-05-12">2017.05.12</time>
-        <div>
-          <h3>短视频录制与合成：AVAssetWriter 写滤镜帧、音画同步、分段拼接与导出</h3>
-          <p>分段录制短视频：AVAssetWriter 写入滤镜帧、按采集时间戳做音画同步，再用 Composition 拼接并直通导出。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>AVFoundation</span><span>短视频</span><span>Swift</span></p>
+          <p class="note-meta"><span>iOS</span><span>Swift</span></p>
         </div>
         <span class="note-arrow" aria-hidden="true">↗</span>
       </a>
@@ -170,16 +235,7 @@
         <div>
           <h3>Objective-C 与 Swift 3 混编实践：从桥接头到命名迁移</h3>
           <p>在 Objective-C 老项目里引入 Swift 3 的实践记录：桥接头、nullability、NS_SWIFT_NAME，以及 Swift 3 命名大迁移带来的坑。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>Swift</span><span>Objective-C</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2016/11/25/gpuimage-lut-realtime-filters/">
-        <time datetime="2016-11-25">2016.11.25</time>
-        <div>
-          <h3>实时滤镜怎么做：GPUImage 滤镜链、LUT 风格滤镜与上百款滤镜的工程化</h3>
-          <p>从 GPUImage 的滤镜链讲到用 LUT 颜色查找表批量做风格滤镜，再到滤镜配置化、缩略图生成和预览时的性能与发热控制。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>GPUImage</span><span>OpenGL ES</span><span>滤镜</span><span>性能</span></p>
+          <p class="note-meta"><span>iOS</span><span>Swift</span><span>Objective-C</span></p>
         </div>
         <span class="note-arrow" aria-hidden="true">↗</span>
       </a>
@@ -188,39 +244,21 @@
         <div>
           <h3>UITableView 自适应高度：从手动计算到 Auto Layout 高度缓存</h3>
           <p>从手动算高度到 iOS 8 的自适应 Cell，再到离屏模板 Cell 加高度缓存，记录缓存怎么失效、滚动卡顿怎么排查。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>UITableView</span><span>Auto Layout</span><span>性能</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2016/06/17/avfoundation-custom-camera/">
-        <time datetime="2016-06-17">2016.06.17</time>
-        <div>
-          <h3>用 AVFoundation 写一个自定义相机：Session 配置、对焦曝光、方向与线程</h3>
-          <p>不用系统相机，用 AVCaptureSession 自己搭拍照页：session 线程模型、点击对焦曝光、方向处理和上线前补的坑。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>AVFoundation</span><span>相机</span><span>Objective-C</span></p>
+          <p class="note-meta"><span>iOS</span><span>UITableView</span><span>Auto Layout</span><span>性能</span></p>
         </div>
         <span class="note-arrow" aria-hidden="true">↗</span>
       </a>
       </div>
     </section>
-    <section class="era-group" id="Swift">
-      <header class="era-head"><h2>Swift</h2><p class="era-role">7 篇</p></header>
+    <section class="era-group" id="im">
+      <header class="era-head"><h2>IM、Flutter 与服务端</h2><p class="era-role">消息可靠性、机器人服务、Flutter 混合开发 · 4 篇</p></header>
       <div class="note-list">
-      <a class="note" href="/2022/04/22/swiftui-production-project-from-scratch/">
-        <time datetime="2022-04-22">2022.04.22</time>
+      <a class="note" href="/2021/03/26/flutter2-null-safety-migration/">
+        <time datetime="2021-03-26">2021.03.26</time>
         <div>
-          <h3>SwiftUI 从零搭一个生产项目：iOS 15 基线下的状态管理、网络层与 UIKit 边界</h3>
-          <p>以 iOS 15 为基线从零起一个 SwiftUI 项目：单向数据流、async/await 网络层，以及哪些地方留给 UIKit。</p>
-          <p class="note-meta"><span class="note-era">Binance.US</span><span>iOS</span><span>SwiftUI</span><span>Swift</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2021/11/19/new-ios-app-infrastructure-checklist/">
-        <time datetime="2021-11-19">2021.11.19</time>
-        <div>
-          <h3>从零启动一个新 App 的工程基建清单</h3>
-          <p>从零搭一个新 iOS App 时第一个月该先做的工程基建：项目结构、依赖管理选型、网络层、日志与崩溃收集、CI 与发版流程。</p>
-          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>Swift</span><span>CI/CD</span><span>工程化</span></p>
+          <h3>Flutter 2 空安全迁移实录</h3>
+          <p>Flutter 2 发布后我们把基础库迁到空安全的过程：依赖升级顺序、dart migrate 的用法、late 与 ! 的取舍，以及混合模式下怎么跑。</p>
+          <p class="note-meta"><span>Flutter</span><span>Dart</span><span>空安全</span></p>
         </div>
         <span class="note-arrow" aria-hidden="true">↗</span>
       </a>
@@ -229,166 +267,16 @@
         <div>
           <h3>Flutter add-to-app：在已有 iOS 工程里集成 Flutter 模块</h3>
           <p>在存量 iOS 工程里接入 Flutter 模块的实践：引擎预热与复用、页面路由、Platform Channel 约定，以及包体积和编译时间的取舍。</p>
-          <p class="note-meta"><span class="note-era">Kidswant</span><span>Flutter</span><span>iOS</span><span>Swift</span></p>
+          <p class="note-meta"><span>Flutter</span><span>iOS</span><span>Swift</span></p>
         </div>
         <span class="note-arrow" aria-hidden="true">↗</span>
       </a>
-      <a class="note" href="/2017/09/05/理解Swift中struct和class在不同情况下性能的差异/">
-        <time datetime="2017-09-05">2017.09.05</time>
+      <a class="note" href="/2019/12/06/im-group-bot-service-design/">
+        <time datetime="2019-12-06">2019.12.06</time>
         <div>
-          <h3>理解 Swift 中 struct 和 class 在不同情况下性能的差异</h3>
-          <p>从内存分配、引用计数和方法派发三个维度，理解值类型与引用类型的真实成本。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>Swift</span><span>性能</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2017/06/28/如何自己实现值类型的Copy-On-Write/">
-        <time datetime="2017-06-28">2017.06.28</time>
-        <div>
-          <h3>如何自己实现值类型的 Copy-On-Write</h3>
-          <p>从一个具体实现出发，理解写时复制如何兼顾值语义和存储效率。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>Swift</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2017/05/12/short-video-record-compose-export/">
-        <time datetime="2017-05-12">2017.05.12</time>
-        <div>
-          <h3>短视频录制与合成：AVAssetWriter 写滤镜帧、音画同步、分段拼接与导出</h3>
-          <p>分段录制短视频：AVAssetWriter 写入滤镜帧、按采集时间戳做音画同步，再用 Composition 拼接并直通导出。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>AVFoundation</span><span>短视频</span><span>Swift</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2017/03/15/objc-swift3-interop/">
-        <time datetime="2017-03-15">2017.03.15</time>
-        <div>
-          <h3>Objective-C 与 Swift 3 混编实践：从桥接头到命名迁移</h3>
-          <p>在 Objective-C 老项目里引入 Swift 3 的实践记录：桥接头、nullability、NS_SWIFT_NAME，以及 Swift 3 命名大迁移带来的坑。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>Swift</span><span>Objective-C</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="Web3">
-      <header class="era-head"><h2>Web3</h2><p class="era-role">7 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2026/09/04/java-tx-sender-nonce-gas/">
-        <time datetime="2026-09-04">2026.09.04</time>
-        <div>
-          <h3>Java 后端发链上交易：nonce、gas、卡单替换与结果未知</h3>
-          <p>后端发交易的难点在状态管理：并发 nonce、EIP-1559 定价、卡单替换，以及结果未知时绝不换 nonce 重发。</p>
-          <p class="note-meta"><span class="note-era">DCS Card Centre</span><span>Java</span><span>Web3</span><span>后端</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2026/04/10/onchain-receipt-verification/">
-        <time datetime="2026-04-10">2026.04.10</time>
-        <div>
-          <h3>链上到账核验：事件日志里到底该信哪些字段</h3>
-          <p>到账核验该校验哪些字段：合约地址白名单、topic0 与 topics 数量、确认数和幂等键，防伪造代币与假到账。</p>
-          <p class="note-meta"><span class="note-era">DCS Card Centre</span><span>Web3</span><span>Java</span><span>安全</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2025/10/17/eip7702-delegation/">
-        <time datetime="2025-10-17">2025.10.17</time>
-        <div>
-          <h3>EIP-7702 上线之后：EOA 临时委托合约代码能做什么</h3>
-          <p>Pectra 之后 EOA 可以委托合约代码。讲清 type 4 交易机制、批量调用与代付 gas，以及委托合约的安全边界。</p>
-          <p class="note-meta"><span class="note-era">DCS Card Centre</span><span>Web3</span><span>Solidity</span><span>EIP-7702</span><span>安全</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2025/05/23/erc3009-vs-permit2/">
-        <time datetime="2025-05-23">2025.05.23</time>
-        <div>
-          <h3>ERC-3009 transferWithAuthorization 与 Permit2 怎么选</h3>
-          <p>ERC-3009 和 Permit2 怎么选、随机 nonce 怎么生成，以及为什么要用 receiveWithAuthorization。</p>
-          <p class="note-meta"><span class="note-era">DCS Card Centre</span><span>Web3</span><span>Solidity</span><span>USDC</span><span>安全</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2024/11/15/eip712-permit2/">
-        <time datetime="2024-11-15">2024.11.15</time>
-        <div>
-          <h3>EIP-712 与 Permit2：用签名替代 approve 的支付授权</h3>
-          <p>从 EIP-712 结构化签名讲起，拆开 Permit2 的两种授权模式，以及 nonce、过期时间和接入时的坑。</p>
-          <p class="note-meta"><span class="note-era">DCS Card Centre</span><span>Web3</span><span>Solidity</span><span>Permit2</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2024/03/08/onchain-tx-status-tracking/">
-        <time datetime="2024-03-08">2024.03.08</time>
-        <div>
-          <h3>App 里的链上交易状态追踪：nonce、替换加速、确认数与重组</h3>
-          <p>钱包发出 EVM 交易后，如何管理 nonce、处理加速取消、判断确认与重组，并展示给用户。</p>
-          <p class="note-meta"><span class="note-era">Binance.US</span><span>Web3</span><span>iOS</span><span>Ethereum</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2023/10/20/mobile-wallet-key-security/">
-        <time datetime="2023-10-20">2023.10.20</time>
-        <div>
-          <h3>移动端 Web3 钱包的密钥安全：从助记词到 Secure Enclave 包裹密钥</h3>
-          <p>iOS 自托管钱包怎么存私钥：BIP-39/32/44 派生、Keychain 访问控制和 Secure Enclave 包裹密钥方案。</p>
-          <p class="note-meta"><span class="note-era">Binance.US</span><span>iOS</span><span>Web3</span><span>安全</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="AVFoundation">
-      <header class="era-head"><h2>AVFoundation</h2><p class="era-role">4 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2021/12/10/vertical-feed-player-pool-design/">
-        <time datetime="2021-12-10">2021.12.10</time>
-        <div>
-          <h3>竖屏短视频 Feed 的播放器设计：复用池、预加载与边下边播</h3>
-          <p>在一个视频 App 里做竖屏上下滑 Feed：用播放器池控制实例和解码器数量，预加载下一条，选对切换时机，再用 AVAssetResourceLoaderDelegate 做边下边播缓存。</p>
-          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>AVFoundation</span><span>短视频</span><span>性能优化</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2021/09/17/avplayer-hls-startup-optimization/">
-        <time datetime="2021-09-17">2021.09.17</time>
-        <div>
-          <h3>AVPlayer 起播优化：把 HLS 首帧耗时拆开来看</h3>
-          <p>在一个视频 App 里优化 AVPlayer 起播：拆解 HLS 首帧链路，调整缓冲与等待策略，提前创建 AVURLAsset，并把首帧和卡顿埋点做准。</p>
-          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>AVFoundation</span><span>HLS</span><span>性能优化</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2017/05/12/short-video-record-compose-export/">
-        <time datetime="2017-05-12">2017.05.12</time>
-        <div>
-          <h3>短视频录制与合成：AVAssetWriter 写滤镜帧、音画同步、分段拼接与导出</h3>
-          <p>分段录制短视频：AVAssetWriter 写入滤镜帧、按采集时间戳做音画同步，再用 Composition 拼接并直通导出。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>AVFoundation</span><span>短视频</span><span>Swift</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2016/06/17/avfoundation-custom-camera/">
-        <time datetime="2016-06-17">2016.06.17</time>
-        <div>
-          <h3>用 AVFoundation 写一个自定义相机：Session 配置、对焦曝光、方向与线程</h3>
-          <p>不用系统相机，用 AVCaptureSession 自己搭拍照页：session 线程模型、点击对焦曝光、方向处理和上线前补的坑。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>AVFoundation</span><span>相机</span><span>Objective-C</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="Objective-C">
-      <header class="era-head"><h2>Objective-C</h2><p class="era-role">4 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2021/07/16/ios-business-plugin-decoupling/">
-        <time datetime="2021-07-16">2021.07.16</time>
-        <div>
-          <h3>在超大 App 里做业务插件：播放页周边模块的解耦方式</h3>
-          <p>在一个体量很大的视频 App 里，把播放页周边的互动、推荐卡片等业务做成插件：协议注册、路由、启动期按需初始化、二进制化与编译提速的做法和坑。</p>
-          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>模块化</span><span>Objective-C</span><span>CocoaPods</span></p>
+          <h3>群消息机器人服务的设计：接入、调度与发送限频</h3>
+          <p>把群机器人当成一个普通的后端系统来设计：统一消息接入、可靠的定时任务调度，以及按平台配额和用户体验来控制发送节奏。</p>
+          <p class="note-meta"><span>后端</span><span>架构</span><span>Redis</span></p>
         </div>
         <span class="note-arrow" aria-hidden="true">↗</span>
       </a>
@@ -397,613 +285,7 @@
         <div>
           <h3>自研 IM SDK 的消息可靠性：ID、ACK、重传与离线同步</h3>
           <p>从客户端消息 ID、ACK 与重传、去重，到离线消息同步和本地存储顺序，拆解 IM 消息不丢不重不乱序是怎么做到的。</p>
-          <p class="note-meta"><span class="note-era">Kidswant</span><span>iOS</span><span>IM</span><span>Objective-C</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2017/03/15/objc-swift3-interop/">
-        <time datetime="2017-03-15">2017.03.15</time>
-        <div>
-          <h3>Objective-C 与 Swift 3 混编实践：从桥接头到命名迁移</h3>
-          <p>在 Objective-C 老项目里引入 Swift 3 的实践记录：桥接头、nullability、NS_SWIFT_NAME，以及 Swift 3 命名大迁移带来的坑。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>Swift</span><span>Objective-C</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2016/06/17/avfoundation-custom-camera/">
-        <time datetime="2016-06-17">2016.06.17</time>
-        <div>
-          <h3>用 AVFoundation 写一个自定义相机：Session 配置、对焦曝光、方向与线程</h3>
-          <p>不用系统相机，用 AVCaptureSession 自己搭拍照页：session 线程模型、点击对焦曝光、方向处理和上线前补的坑。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>AVFoundation</span><span>相机</span><span>Objective-C</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="安全">
-      <header class="era-head"><h2>安全</h2><p class="era-role">4 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2026/04/10/onchain-receipt-verification/">
-        <time datetime="2026-04-10">2026.04.10</time>
-        <div>
-          <h3>链上到账核验：事件日志里到底该信哪些字段</h3>
-          <p>到账核验该校验哪些字段：合约地址白名单、topic0 与 topics 数量、确认数和幂等键，防伪造代币与假到账。</p>
-          <p class="note-meta"><span class="note-era">DCS Card Centre</span><span>Web3</span><span>Java</span><span>安全</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2025/10/17/eip7702-delegation/">
-        <time datetime="2025-10-17">2025.10.17</time>
-        <div>
-          <h3>EIP-7702 上线之后：EOA 临时委托合约代码能做什么</h3>
-          <p>Pectra 之后 EOA 可以委托合约代码。讲清 type 4 交易机制、批量调用与代付 gas，以及委托合约的安全边界。</p>
-          <p class="note-meta"><span class="note-era">DCS Card Centre</span><span>Web3</span><span>Solidity</span><span>EIP-7702</span><span>安全</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2025/05/23/erc3009-vs-permit2/">
-        <time datetime="2025-05-23">2025.05.23</time>
-        <div>
-          <h3>ERC-3009 transferWithAuthorization 与 Permit2 怎么选</h3>
-          <p>ERC-3009 和 Permit2 怎么选、随机 nonce 怎么生成，以及为什么要用 receiveWithAuthorization。</p>
-          <p class="note-meta"><span class="note-era">DCS Card Centre</span><span>Web3</span><span>Solidity</span><span>USDC</span><span>安全</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2023/10/20/mobile-wallet-key-security/">
-        <time datetime="2023-10-20">2023.10.20</time>
-        <div>
-          <h3>移动端 Web3 钱包的密钥安全：从助记词到 Secure Enclave 包裹密钥</h3>
-          <p>iOS 自托管钱包怎么存私钥：BIP-39/32/44 派生、Keychain 访问控制和 Secure Enclave 包裹密钥方案。</p>
-          <p class="note-meta"><span class="note-era">Binance.US</span><span>iOS</span><span>Web3</span><span>安全</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="CI/CD">
-      <header class="era-head"><h2>CI/CD</h2><p class="era-role">3 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2022/09/30/ios-cicd-github-actions/">
-        <time datetime="2022-09-30">2022.09.30</time>
-        <div>
-          <h3>用 GitHub Actions 重做 iOS CI/CD：缓存、签名与 TestFlight 自动上传</h3>
-          <p>把 iOS 构建迁到 GitHub Actions：runner 选择、SPM 缓存、证书密钥管理和 TestFlight 自动上传。</p>
-          <p class="note-meta"><span class="note-era">Binance.US</span><span>iOS</span><span>CI/CD</span><span>GitHub Actions</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2021/11/19/new-ios-app-infrastructure-checklist/">
-        <time datetime="2021-11-19">2021.11.19</time>
-        <div>
-          <h3>从零启动一个新 App 的工程基建清单</h3>
-          <p>从零搭一个新 iOS App 时第一个月该先做的工程基建：项目结构、依赖管理选型、网络层、日志与崩溃收集、CI 与发版流程。</p>
-          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>Swift</span><span>CI/CD</span><span>工程化</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2018/05/18/fastlane-jenkins-ios-cd/">
-        <time datetime="2018-05-18">2018.05.18</time>
-        <div>
-          <h3>用 Fastlane + Jenkins 给移动团队搭持续交付</h3>
-          <p>用 match 统一证书、用 lane 拆分多环境打包、用 Jenkins 串起分发，再定一套不会撞车的构建号规则。</p>
-          <p class="note-meta"><span class="note-era">Kidswant</span><span>iOS</span><span>CI/CD</span><span>Fastlane</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="Solidity">
-      <header class="era-head"><h2>Solidity</h2><p class="era-role">3 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2025/10/17/eip7702-delegation/">
-        <time datetime="2025-10-17">2025.10.17</time>
-        <div>
-          <h3>EIP-7702 上线之后：EOA 临时委托合约代码能做什么</h3>
-          <p>Pectra 之后 EOA 可以委托合约代码。讲清 type 4 交易机制、批量调用与代付 gas，以及委托合约的安全边界。</p>
-          <p class="note-meta"><span class="note-era">DCS Card Centre</span><span>Web3</span><span>Solidity</span><span>EIP-7702</span><span>安全</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2025/05/23/erc3009-vs-permit2/">
-        <time datetime="2025-05-23">2025.05.23</time>
-        <div>
-          <h3>ERC-3009 transferWithAuthorization 与 Permit2 怎么选</h3>
-          <p>ERC-3009 和 Permit2 怎么选、随机 nonce 怎么生成，以及为什么要用 receiveWithAuthorization。</p>
-          <p class="note-meta"><span class="note-era">DCS Card Centre</span><span>Web3</span><span>Solidity</span><span>USDC</span><span>安全</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2024/11/15/eip712-permit2/">
-        <time datetime="2024-11-15">2024.11.15</time>
-        <div>
-          <h3>EIP-712 与 Permit2：用签名替代 approve 的支付授权</h3>
-          <p>从 EIP-712 结构化签名讲起，拆开 Permit2 的两种授权模式，以及 nonce、过期时间和接入时的坑。</p>
-          <p class="note-meta"><span class="note-era">DCS Card Centre</span><span>Web3</span><span>Solidity</span><span>Permit2</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="性能">
-      <header class="era-head"><h2>性能</h2><p class="era-role">3 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2017/09/05/理解Swift中struct和class在不同情况下性能的差异/">
-        <time datetime="2017-09-05">2017.09.05</time>
-        <div>
-          <h3>理解 Swift 中 struct 和 class 在不同情况下性能的差异</h3>
-          <p>从内存分配、引用计数和方法派发三个维度，理解值类型与引用类型的真实成本。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>Swift</span><span>性能</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2016/11/25/gpuimage-lut-realtime-filters/">
-        <time datetime="2016-11-25">2016.11.25</time>
-        <div>
-          <h3>实时滤镜怎么做：GPUImage 滤镜链、LUT 风格滤镜与上百款滤镜的工程化</h3>
-          <p>从 GPUImage 的滤镜链讲到用 LUT 颜色查找表批量做风格滤镜，再到滤镜配置化、缩略图生成和预览时的性能与发热控制。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>GPUImage</span><span>OpenGL ES</span><span>滤镜</span><span>性能</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2016/08/20/uitableview-self-sizing-height-cache/">
-        <time datetime="2016-08-20">2016.08.20</time>
-        <div>
-          <h3>UITableView 自适应高度：从手动计算到 Auto Layout 高度缓存</h3>
-          <p>从手动算高度到 iOS 8 的自适应 Cell，再到离屏模板 Cell 加高度缓存，记录缓存怎么失效、滚动卡顿怎么排查。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>UITableView</span><span>Auto Layout</span><span>性能</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="Flutter">
-      <header class="era-head"><h2>Flutter</h2><p class="era-role">2 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2021/03/26/flutter2-null-safety-migration/">
-        <time datetime="2021-03-26">2021.03.26</time>
-        <div>
-          <h3>Flutter 2 空安全迁移实录</h3>
-          <p>Flutter 2 发布后我们把基础库迁到空安全的过程：依赖升级顺序、dart migrate 的用法、late 与 ! 的取舍，以及混合模式下怎么跑。</p>
-          <p class="note-meta"><span class="note-era">Kidswant</span><span>Flutter</span><span>Dart</span><span>空安全</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2020/09/10/flutter-add-to-app-ios/">
-        <time datetime="2020-09-10">2020.09.10</time>
-        <div>
-          <h3>Flutter add-to-app：在已有 iOS 工程里集成 Flutter 模块</h3>
-          <p>在存量 iOS 工程里接入 Flutter 模块的实践：引擎预热与复用、页面路由、Platform Channel 约定，以及包体积和编译时间的取舍。</p>
-          <p class="note-meta"><span class="note-era">Kidswant</span><span>Flutter</span><span>iOS</span><span>Swift</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="Java">
-      <header class="era-head"><h2>Java</h2><p class="era-role">2 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2026/09/04/java-tx-sender-nonce-gas/">
-        <time datetime="2026-09-04">2026.09.04</time>
-        <div>
-          <h3>Java 后端发链上交易：nonce、gas、卡单替换与结果未知</h3>
-          <p>后端发交易的难点在状态管理：并发 nonce、EIP-1559 定价、卡单替换，以及结果未知时绝不换 nonce 重发。</p>
-          <p class="note-meta"><span class="note-era">DCS Card Centre</span><span>Java</span><span>Web3</span><span>后端</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2026/04/10/onchain-receipt-verification/">
-        <time datetime="2026-04-10">2026.04.10</time>
-        <div>
-          <h3>链上到账核验：事件日志里到底该信哪些字段</h3>
-          <p>到账核验该校验哪些字段：合约地址白名单、topic0 与 topics 数量、确认数和幂等键，防伪造代币与假到账。</p>
-          <p class="note-meta"><span class="note-era">DCS Card Centre</span><span>Web3</span><span>Java</span><span>安全</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="后端">
-      <header class="era-head"><h2>后端</h2><p class="era-role">2 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2026/09/04/java-tx-sender-nonce-gas/">
-        <time datetime="2026-09-04">2026.09.04</time>
-        <div>
-          <h3>Java 后端发链上交易：nonce、gas、卡单替换与结果未知</h3>
-          <p>后端发交易的难点在状态管理：并发 nonce、EIP-1559 定价、卡单替换，以及结果未知时绝不换 nonce 重发。</p>
-          <p class="note-meta"><span class="note-era">DCS Card Centre</span><span>Java</span><span>Web3</span><span>后端</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2019/12/06/im-group-bot-service-design/">
-        <time datetime="2019-12-06">2019.12.06</time>
-        <div>
-          <h3>群消息机器人服务的设计：接入、调度与发送限频</h3>
-          <p>把群机器人当成一个普通的后端系统来设计：统一消息接入、可靠的定时任务调度，以及按平台配额和用户体验来控制发送节奏。</p>
-          <p class="note-meta"><span class="note-era">Kidswant</span><span>后端</span><span>架构</span><span>Redis</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="性能优化">
-      <header class="era-head"><h2>性能优化</h2><p class="era-role">2 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2021/12/10/vertical-feed-player-pool-design/">
-        <time datetime="2021-12-10">2021.12.10</time>
-        <div>
-          <h3>竖屏短视频 Feed 的播放器设计：复用池、预加载与边下边播</h3>
-          <p>在一个视频 App 里做竖屏上下滑 Feed：用播放器池控制实例和解码器数量，预加载下一条，选对切换时机，再用 AVAssetResourceLoaderDelegate 做边下边播缓存。</p>
-          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>AVFoundation</span><span>短视频</span><span>性能优化</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2021/09/17/avplayer-hls-startup-optimization/">
-        <time datetime="2021-09-17">2021.09.17</time>
-        <div>
-          <h3>AVPlayer 起播优化：把 HLS 首帧耗时拆开来看</h3>
-          <p>在一个视频 App 里优化 AVPlayer 起播：拆解 HLS 首帧链路，调整缓冲与等待策略，提前创建 AVURLAsset，并把首帧和卡顿埋点做准。</p>
-          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>AVFoundation</span><span>HLS</span><span>性能优化</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="短视频">
-      <header class="era-head"><h2>短视频</h2><p class="era-role">2 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2021/12/10/vertical-feed-player-pool-design/">
-        <time datetime="2021-12-10">2021.12.10</time>
-        <div>
-          <h3>竖屏短视频 Feed 的播放器设计：复用池、预加载与边下边播</h3>
-          <p>在一个视频 App 里做竖屏上下滑 Feed：用播放器池控制实例和解码器数量，预加载下一条，选对切换时机，再用 AVAssetResourceLoaderDelegate 做边下边播缓存。</p>
-          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>AVFoundation</span><span>短视频</span><span>性能优化</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      <a class="note" href="/2017/05/12/short-video-record-compose-export/">
-        <time datetime="2017-05-12">2017.05.12</time>
-        <div>
-          <h3>短视频录制与合成：AVAssetWriter 写滤镜帧、音画同步、分段拼接与导出</h3>
-          <p>分段录制短视频：AVAssetWriter 写入滤镜帧、按采集时间戳做音画同步，再用 Composition 拼接并直通导出。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>AVFoundation</span><span>短视频</span><span>Swift</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="Apple Pay">
-      <header class="era-head"><h2>Apple Pay</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2023/04/14/ios-apple-pay-integration/">
-        <time datetime="2023-04-14">2023.04.14</time>
-        <div>
-          <h3>iOS 接入 Apple Pay：从 Merchant ID 到支付令牌落到后端</h3>
-          <p>iOS 接入 Apple Pay 的完整链路：证书配置、PassKit 流程、令牌原样传给后端，以及测试与审核经验。</p>
-          <p class="note-meta"><span class="note-era">Binance.US</span><span>iOS</span><span>Apple Pay</span><span>支付</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="Auto Layout">
-      <header class="era-head"><h2>Auto Layout</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2016/08/20/uitableview-self-sizing-height-cache/">
-        <time datetime="2016-08-20">2016.08.20</time>
-        <div>
-          <h3>UITableView 自适应高度：从手动计算到 Auto Layout 高度缓存</h3>
-          <p>从手动算高度到 iOS 8 的自适应 Cell，再到离屏模板 Cell 加高度缓存，记录缓存怎么失效、滚动卡顿怎么排查。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>UITableView</span><span>Auto Layout</span><span>性能</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="CocoaPods">
-      <header class="era-head"><h2>CocoaPods</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2021/07/16/ios-business-plugin-decoupling/">
-        <time datetime="2021-07-16">2021.07.16</time>
-        <div>
-          <h3>在超大 App 里做业务插件：播放页周边模块的解耦方式</h3>
-          <p>在一个体量很大的视频 App 里，把播放页周边的互动、推荐卡片等业务做成插件：协议注册、路由、启动期按需初始化、二进制化与编译提速的做法和坑。</p>
-          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>模块化</span><span>Objective-C</span><span>CocoaPods</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="Dart">
-      <header class="era-head"><h2>Dart</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2021/03/26/flutter2-null-safety-migration/">
-        <time datetime="2021-03-26">2021.03.26</time>
-        <div>
-          <h3>Flutter 2 空安全迁移实录</h3>
-          <p>Flutter 2 发布后我们把基础库迁到空安全的过程：依赖升级顺序、dart migrate 的用法、late 与 ! 的取舍，以及混合模式下怎么跑。</p>
-          <p class="note-meta"><span class="note-era">Kidswant</span><span>Flutter</span><span>Dart</span><span>空安全</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="EIP-7702">
-      <header class="era-head"><h2>EIP-7702</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2025/10/17/eip7702-delegation/">
-        <time datetime="2025-10-17">2025.10.17</time>
-        <div>
-          <h3>EIP-7702 上线之后：EOA 临时委托合约代码能做什么</h3>
-          <p>Pectra 之后 EOA 可以委托合约代码。讲清 type 4 交易机制、批量调用与代付 gas，以及委托合约的安全边界。</p>
-          <p class="note-meta"><span class="note-era">DCS Card Centre</span><span>Web3</span><span>Solidity</span><span>EIP-7702</span><span>安全</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="Ethereum">
-      <header class="era-head"><h2>Ethereum</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2024/03/08/onchain-tx-status-tracking/">
-        <time datetime="2024-03-08">2024.03.08</time>
-        <div>
-          <h3>App 里的链上交易状态追踪：nonce、替换加速、确认数与重组</h3>
-          <p>钱包发出 EVM 交易后，如何管理 nonce、处理加速取消、判断确认与重组，并展示给用户。</p>
-          <p class="note-meta"><span class="note-era">Binance.US</span><span>Web3</span><span>iOS</span><span>Ethereum</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="Fastlane">
-      <header class="era-head"><h2>Fastlane</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2018/05/18/fastlane-jenkins-ios-cd/">
-        <time datetime="2018-05-18">2018.05.18</time>
-        <div>
-          <h3>用 Fastlane + Jenkins 给移动团队搭持续交付</h3>
-          <p>用 match 统一证书、用 lane 拆分多环境打包、用 Jenkins 串起分发，再定一套不会撞车的构建号规则。</p>
-          <p class="note-meta"><span class="note-era">Kidswant</span><span>iOS</span><span>CI/CD</span><span>Fastlane</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="GPUImage">
-      <header class="era-head"><h2>GPUImage</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2016/11/25/gpuimage-lut-realtime-filters/">
-        <time datetime="2016-11-25">2016.11.25</time>
-        <div>
-          <h3>实时滤镜怎么做：GPUImage 滤镜链、LUT 风格滤镜与上百款滤镜的工程化</h3>
-          <p>从 GPUImage 的滤镜链讲到用 LUT 颜色查找表批量做风格滤镜，再到滤镜配置化、缩略图生成和预览时的性能与发热控制。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>GPUImage</span><span>OpenGL ES</span><span>滤镜</span><span>性能</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="GitHub Actions">
-      <header class="era-head"><h2>GitHub Actions</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2022/09/30/ios-cicd-github-actions/">
-        <time datetime="2022-09-30">2022.09.30</time>
-        <div>
-          <h3>用 GitHub Actions 重做 iOS CI/CD：缓存、签名与 TestFlight 自动上传</h3>
-          <p>把 iOS 构建迁到 GitHub Actions：runner 选择、SPM 缓存、证书密钥管理和 TestFlight 自动上传。</p>
-          <p class="note-meta"><span class="note-era">Binance.US</span><span>iOS</span><span>CI/CD</span><span>GitHub Actions</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="HLS">
-      <header class="era-head"><h2>HLS</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2021/09/17/avplayer-hls-startup-optimization/">
-        <time datetime="2021-09-17">2021.09.17</time>
-        <div>
-          <h3>AVPlayer 起播优化：把 HLS 首帧耗时拆开来看</h3>
-          <p>在一个视频 App 里优化 AVPlayer 起播：拆解 HLS 首帧链路，调整缓冲与等待策略，提前创建 AVURLAsset，并把首帧和卡顿埋点做准。</p>
-          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>AVFoundation</span><span>HLS</span><span>性能优化</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="IM">
-      <header class="era-head"><h2>IM</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2019/03/22/im-sdk-message-reliability/">
-        <time datetime="2019-03-22">2019.03.22</time>
-        <div>
-          <h3>自研 IM SDK 的消息可靠性：ID、ACK、重传与离线同步</h3>
-          <p>从客户端消息 ID、ACK 与重传、去重，到离线消息同步和本地存储顺序，拆解 IM 消息不丢不重不乱序是怎么做到的。</p>
-          <p class="note-meta"><span class="note-era">Kidswant</span><span>iOS</span><span>IM</span><span>Objective-C</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="OpenGL ES">
-      <header class="era-head"><h2>OpenGL ES</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2016/11/25/gpuimage-lut-realtime-filters/">
-        <time datetime="2016-11-25">2016.11.25</time>
-        <div>
-          <h3>实时滤镜怎么做：GPUImage 滤镜链、LUT 风格滤镜与上百款滤镜的工程化</h3>
-          <p>从 GPUImage 的滤镜链讲到用 LUT 颜色查找表批量做风格滤镜，再到滤镜配置化、缩略图生成和预览时的性能与发热控制。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>GPUImage</span><span>OpenGL ES</span><span>滤镜</span><span>性能</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="Permit2">
-      <header class="era-head"><h2>Permit2</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2024/11/15/eip712-permit2/">
-        <time datetime="2024-11-15">2024.11.15</time>
-        <div>
-          <h3>EIP-712 与 Permit2：用签名替代 approve 的支付授权</h3>
-          <p>从 EIP-712 结构化签名讲起，拆开 Permit2 的两种授权模式，以及 nonce、过期时间和接入时的坑。</p>
-          <p class="note-meta"><span class="note-era">DCS Card Centre</span><span>Web3</span><span>Solidity</span><span>Permit2</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="Redis">
-      <header class="era-head"><h2>Redis</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2019/12/06/im-group-bot-service-design/">
-        <time datetime="2019-12-06">2019.12.06</time>
-        <div>
-          <h3>群消息机器人服务的设计：接入、调度与发送限频</h3>
-          <p>把群机器人当成一个普通的后端系统来设计：统一消息接入、可靠的定时任务调度，以及按平台配额和用户体验来控制发送节奏。</p>
-          <p class="note-meta"><span class="note-era">Kidswant</span><span>后端</span><span>架构</span><span>Redis</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="SwiftUI">
-      <header class="era-head"><h2>SwiftUI</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2022/04/22/swiftui-production-project-from-scratch/">
-        <time datetime="2022-04-22">2022.04.22</time>
-        <div>
-          <h3>SwiftUI 从零搭一个生产项目：iOS 15 基线下的状态管理、网络层与 UIKit 边界</h3>
-          <p>以 iOS 15 为基线从零起一个 SwiftUI 项目：单向数据流、async/await 网络层，以及哪些地方留给 UIKit。</p>
-          <p class="note-meta"><span class="note-era">Binance.US</span><span>iOS</span><span>SwiftUI</span><span>Swift</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="UITableView">
-      <header class="era-head"><h2>UITableView</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2016/08/20/uitableview-self-sizing-height-cache/">
-        <time datetime="2016-08-20">2016.08.20</time>
-        <div>
-          <h3>UITableView 自适应高度：从手动计算到 Auto Layout 高度缓存</h3>
-          <p>从手动算高度到 iOS 8 的自适应 Cell，再到离屏模板 Cell 加高度缓存，记录缓存怎么失效、滚动卡顿怎么排查。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>UITableView</span><span>Auto Layout</span><span>性能</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="USDC">
-      <header class="era-head"><h2>USDC</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2025/05/23/erc3009-vs-permit2/">
-        <time datetime="2025-05-23">2025.05.23</time>
-        <div>
-          <h3>ERC-3009 transferWithAuthorization 与 Permit2 怎么选</h3>
-          <p>ERC-3009 和 Permit2 怎么选、随机 nonce 怎么生成，以及为什么要用 receiveWithAuthorization。</p>
-          <p class="note-meta"><span class="note-era">DCS Card Centre</span><span>Web3</span><span>Solidity</span><span>USDC</span><span>安全</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="工程化">
-      <header class="era-head"><h2>工程化</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2021/11/19/new-ios-app-infrastructure-checklist/">
-        <time datetime="2021-11-19">2021.11.19</time>
-        <div>
-          <h3>从零启动一个新 App 的工程基建清单</h3>
-          <p>从零搭一个新 iOS App 时第一个月该先做的工程基建：项目结构、依赖管理选型、网络层、日志与崩溃收集、CI 与发版流程。</p>
-          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>Swift</span><span>CI/CD</span><span>工程化</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="支付">
-      <header class="era-head"><h2>支付</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2023/04/14/ios-apple-pay-integration/">
-        <time datetime="2023-04-14">2023.04.14</time>
-        <div>
-          <h3>iOS 接入 Apple Pay：从 Merchant ID 到支付令牌落到后端</h3>
-          <p>iOS 接入 Apple Pay 的完整链路：证书配置、PassKit 流程、令牌原样传给后端，以及测试与审核经验。</p>
-          <p class="note-meta"><span class="note-era">Binance.US</span><span>iOS</span><span>Apple Pay</span><span>支付</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="架构">
-      <header class="era-head"><h2>架构</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2019/12/06/im-group-bot-service-design/">
-        <time datetime="2019-12-06">2019.12.06</time>
-        <div>
-          <h3>群消息机器人服务的设计：接入、调度与发送限频</h3>
-          <p>把群机器人当成一个普通的后端系统来设计：统一消息接入、可靠的定时任务调度，以及按平台配额和用户体验来控制发送节奏。</p>
-          <p class="note-meta"><span class="note-era">Kidswant</span><span>后端</span><span>架构</span><span>Redis</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="模块化">
-      <header class="era-head"><h2>模块化</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2021/07/16/ios-business-plugin-decoupling/">
-        <time datetime="2021-07-16">2021.07.16</time>
-        <div>
-          <h3>在超大 App 里做业务插件：播放页周边模块的解耦方式</h3>
-          <p>在一个体量很大的视频 App 里，把播放页周边的互动、推荐卡片等业务做成插件：协议注册、路由、启动期按需初始化、二进制化与编译提速的做法和坑。</p>
-          <p class="note-meta"><span class="note-era">iQIYI</span><span>iOS</span><span>模块化</span><span>Objective-C</span><span>CocoaPods</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="滤镜">
-      <header class="era-head"><h2>滤镜</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2016/11/25/gpuimage-lut-realtime-filters/">
-        <time datetime="2016-11-25">2016.11.25</time>
-        <div>
-          <h3>实时滤镜怎么做：GPUImage 滤镜链、LUT 风格滤镜与上百款滤镜的工程化</h3>
-          <p>从 GPUImage 的滤镜链讲到用 LUT 颜色查找表批量做风格滤镜，再到滤镜配置化、缩略图生成和预览时的性能与发热控制。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>GPUImage</span><span>OpenGL ES</span><span>滤镜</span><span>性能</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="相机">
-      <header class="era-head"><h2>相机</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2016/06/17/avfoundation-custom-camera/">
-        <time datetime="2016-06-17">2016.06.17</time>
-        <div>
-          <h3>用 AVFoundation 写一个自定义相机：Session 配置、对焦曝光、方向与线程</h3>
-          <p>不用系统相机，用 AVCaptureSession 自己搭拍照页：session 线程模型、点击对焦曝光、方向处理和上线前补的坑。</p>
-          <p class="note-meta"><span class="note-era">NGS</span><span>iOS</span><span>AVFoundation</span><span>相机</span><span>Objective-C</span></p>
-        </div>
-        <span class="note-arrow" aria-hidden="true">↗</span>
-      </a>
-      </div>
-    </section>
-    <section class="era-group" id="空安全">
-      <header class="era-head"><h2>空安全</h2><p class="era-role">1 篇</p></header>
-      <div class="note-list">
-      <a class="note" href="/2021/03/26/flutter2-null-safety-migration/">
-        <time datetime="2021-03-26">2021.03.26</time>
-        <div>
-          <h3>Flutter 2 空安全迁移实录</h3>
-          <p>Flutter 2 发布后我们把基础库迁到空安全的过程：依赖升级顺序、dart migrate 的用法、late 与 ! 的取舍，以及混合模式下怎么跑。</p>
-          <p class="note-meta"><span class="note-era">Kidswant</span><span>Flutter</span><span>Dart</span><span>空安全</span></p>
+          <p class="note-meta"><span>iOS</span><span>IM</span><span>Objective-C</span></p>
         </div>
         <span class="note-arrow" aria-hidden="true">↗</span>
       </a>

@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2016-11-25">2016.11.25</time><span>·</span><a href="/archives/#ngs">NGS 时期</a><span>·</span>约 13 分钟</p>
+        <p class="post-meta"><time datetime="2016-11-25">2016.11.25</time><span>·</span><a href="/tags/#media">相机与音视频</a><span>·</span>约 13 分钟</p>
         <h1>实时滤镜怎么做：GPUImage 滤镜链、LUT 风格滤镜与上百款滤镜的工程化</h1>
         <p class="post-dek">从 GPUImage 的滤镜链讲到用 LUT 颜色查找表批量做风格滤镜，再到滤镜配置化、缩略图生成和预览时的性能与发热控制。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#GPUImage">GPUImage</a><a class="tag" href="/tags/#OpenGL ES">OpenGL ES</a><a class="tag" href="/tags/#滤镜">滤镜</a><a class="tag" href="/tags/#性能">性能</a></p>
+        <p class="post-tags"><span class="tag">iOS</span><span class="tag">GPUImage</span><span class="tag">OpenGL ES</span><span class="tag">滤镜</span><span class="tag">性能</span></p>
       </header>
       <div class="prose">
 <p>相机做完之后，下一个需求是实时滤镜：取景框里看到的就是加了滤镜的画面，左右滑动切换风格，拍出来的照片和预览一致，而且滤镜要多，后面还要能不发版就上新滤镜。这篇记录我们是怎么基于 GPUImage 把这件事做下来的，重点是 LUT 风格滤镜和"上百款滤镜"的工程化，以及预览时的性能和发热。</p>

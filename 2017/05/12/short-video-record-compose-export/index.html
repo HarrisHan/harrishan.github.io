@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2017-05-12">2017.05.12</time><span>·</span><a href="/archives/#ngs">NGS 时期</a><span>·</span>约 23 分钟</p>
+        <p class="post-meta"><time datetime="2017-05-12">2017.05.12</time><span>·</span><a href="/tags/#media">相机与音视频</a><span>·</span>约 23 分钟</p>
         <h1>短视频录制与合成：AVAssetWriter 写滤镜帧、音画同步、分段拼接与导出</h1>
         <p class="post-dek">分段录制短视频：AVAssetWriter 写入滤镜帧、按采集时间戳做音画同步，再用 Composition 拼接并直通导出。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#AVFoundation">AVFoundation</a><a class="tag" href="/tags/#短视频">短视频</a><a class="tag" href="/tags/#Swift">Swift</a></p>
+        <p class="post-tags"><span class="tag">iOS</span><span class="tag">AVFoundation</span><span class="tag">短视频</span><span class="tag">Swift</span></p>
       </header>
       <div class="prose">
 <p>相机 App 里加了一个动态短视频功能：按住录制、松手暂停，可以分好几段拍，总长十几秒，取景时的实时滤镜要原样进成片，最后拼成一个文件，压到合适的体积再保存或分享。<code>AVCaptureMovieFileOutput</code> 用起来最简单，但它只能录摄像头的原始画面，滤镜进不去，所以录制这一层只能自己用 <code>AVAssetWriter</code> 写。这篇把整条链路和踩过的坑整理一下，代码是 Swift 3。</p>

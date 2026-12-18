@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2017-03-15">2017.03.15</time><span>·</span><a href="/archives/#ngs">NGS 时期</a><span>·</span>约 14 分钟</p>
+        <p class="post-meta"><time datetime="2017-03-15">2017.03.15</time><span>·</span><a href="/tags/#swift">Swift 与 UI 性能</a><span>·</span>约 14 分钟</p>
         <h1>Objective-C 与 Swift 3 混编实践：从桥接头到命名迁移</h1>
         <p class="post-dek">在 Objective-C 老项目里引入 Swift 3 的实践记录：桥接头、nullability、NS_SWIFT_NAME，以及 Swift 3 命名大迁移带来的坑。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#Swift">Swift</a><a class="tag" href="/tags/#Objective-C">Objective-C</a></p>
+        <p class="post-tags"><span class="tag">iOS</span><span class="tag">Swift</span><span class="tag">Objective-C</span></p>
       </header>
       <div class="prose">
 <p>去年下半年我们决定在一个以 Objective-C 为主的老项目里正式铺开 Swift（之前只有一个用 Swift 2.2 试水的小模块）。时间点比较尴尬：Swift 3 刚随 Xcode 8 发布，语法和 API 命名改动非常大，网上大量 Swift 2 的资料都已经不适用。几个月下来，新模块基本用 Swift 写，老代码保持 Objective-C，两边互相调用。这篇记录一下混编过程中真正有用的经验，当前环境是 Xcode 8.2.1、Swift 3.0.2。</p>

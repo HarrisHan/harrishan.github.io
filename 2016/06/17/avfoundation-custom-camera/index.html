@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2016-06-17">2016.06.17</time><span>·</span><a href="/archives/#ngs">NGS 时期</a><span>·</span>约 17 分钟</p>
+        <p class="post-meta"><time datetime="2016-06-17">2016.06.17</time><span>·</span><a href="/tags/#media">相机与音视频</a><span>·</span>约 17 分钟</p>
         <h1>用 AVFoundation 写一个自定义相机：Session 配置、对焦曝光、方向与线程</h1>
         <p class="post-dek">不用系统相机，用 AVCaptureSession 自己搭拍照页：session 线程模型、点击对焦曝光、方向处理和上线前补的坑。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#AVFoundation">AVFoundation</a><a class="tag" href="/tags/#相机">相机</a><a class="tag" href="/tags/#Objective-C">Objective-C</a></p>
+        <p class="post-tags"><span class="tag">iOS</span><span class="tag">AVFoundation</span><span class="tag">相机</span><span class="tag">Objective-C</span></p>
       </header>
       <div class="prose">
 <p>最近在一个相机 App 里把拍照页从 <code>UIImagePickerController</code> 换成了自己用 AVFoundation 搭的相机。原因很直接：系统相机的界面改不了，拿不到实时帧做滤镜预览，对焦曝光也只能用它那一套交互。自己写一个相机，入门代码网上一搜一大把，但真正上线前要把权限、线程、对焦、方向、前后摄像头、中断恢复这些细节都处理好，花的时间远比"跑起来"多。这篇按我实际踩坑的顺序整理一下。</p>

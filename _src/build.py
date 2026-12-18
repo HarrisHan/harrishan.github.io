@@ -43,20 +43,18 @@ def load_posts():
             meta["path"] = "/" + meta["legacy_path"].strip("/") + "/"
         else:
             meta["path"] = f"/{d:%Y/%m/%d}/{meta['slug']}/"
-        meta["era"] = era_of(meta["date"])
+        meta["topic"] = topic_of(meta["date"])
         meta["minutes"] = max(1, round(len(re.sub(r"<[^>]+>", "", meta["body"])) / 450))
         posts.append(meta)
     posts.sort(key=lambda p: p["date"], reverse=True)
     return posts
 
 
-def era_of(date):
-    for e in SITE["eras"]:
-        if e["from"] <= date[:7] <= (e["to"] or "9999-12"):
-            return e
-    # gap months (e.g. between two jobs) fall to the most recent earlier era
-    earlier = [e for e in SITE["eras"] if e["from"] <= date[:7]]
-    return max(earlier, key=lambda e: e["from"]) if earlier else SITE["eras"][-1]
+def topic_of(date):
+    for tp in SITE["topics"]:
+        if date in tp["dates"]:
+            return tp
+    raise SystemExit(f"post {date} has no topic in site.json")
 
 
 # ---------------------------------------------------------------- tiny syntax highlighter
@@ -177,11 +175,11 @@ def page(title, body, current="", description=None, body_class="", canonical="/"
 
 
 def tags_html(tags):
-    return "".join(f'<a class="tag" href="/tags/#{esc(t)}">{esc(t)}</a>' for t in tags)
+    return "".join(f'<span class="tag">{esc(t)}</span>' for t in tags)
 
 
 def note_row(p, show_era=False):
-    era = f'<span class="note-era">{esc(p["era"]["company"])}</span>' if show_era else ""
+    era = f'<span class="note-era">{esc(p["topic"]["name"])}</span>' if show_era else ""
     return f"""      <a class="note" href="{esc(p['path'])}">
         <time datetime="{p['date']}">{p['dt']:%Y.%m.%d}</time>
         <div>
@@ -193,8 +191,8 @@ def note_row(p, show_era=False):
       </a>"""
 
 
-def era_posts(posts, era):
-    return [p for p in posts if p["era"]["key"] == era["key"]]
+def topic_posts(posts, tp):
+    return [p for p in posts if p["topic"]["key"] == tp["key"]]
 
 
 def years(e):
@@ -207,15 +205,13 @@ def years(e):
 def build_home(posts):
     recent = "\n".join(note_row(p, show_era=True) for p in posts[:6])
     timeline = []
-    for i, e in enumerate(SITE["eras"]):
-        ps = era_posts(posts, e)
-        first = ps[0] if ps else None
+    for i, tp in enumerate(SITE["topics"]):
+        ps = topic_posts(posts, tp)
         timeline.append(f"""        <li class="era">
-          <a href="/archives/#{e['key']}">
-            <span class="era-years">{years(e)}</span>
-            <span class="era-company">{esc(e['company'])}</span>
-            <span class="era-role">{esc(e['role'])}</span>
-            <span class="era-focus">{esc(e['focus'])}</span>
+          <a href="/tags/#{tp['key']}">
+            <span class="era-years">{i + 1:02d}</span>
+            <span class="era-company">{esc(tp['name'])}</span>
+            <span class="era-focus">{esc(tp['desc'])}</span>
             <span class="era-count">{len(ps)} 篇</span>
           </a>
         </li>""")
@@ -247,8 +243,8 @@ def build_home(posts):
     <section class="block" aria-labelledby="eras-title">
       <div class="section-heading">
         <p class="section-number">02</p>
-        <h2 id="eras-title">按经历读</h2>
-        <a href="/aboutme/">完整经历</a>
+        <h2 id="eras-title">按主题读</h2>
+        <a href="/tags/">全部主题</a>
       </div>
       <ol class="era-list">
 {chr(10).join(timeline)}
@@ -268,36 +264,34 @@ def build_home(posts):
 
 
 def build_archives(posts):
+    by_year = {}
+    for p in posts:
+        by_year.setdefault(p["dt"].year, []).append(p)
     groups = []
-    for e in SITE["eras"]:
-        ps = era_posts(posts, e)
-        if not ps:
-            continue
-        rows = "\n".join(note_row(p) for p in ps)
-        groups.append(f"""    <section class="era-group" id="{e['key']}" aria-labelledby="h-{e['key']}">
+    for y, ps in by_year.items():
+        rows = "\n".join(note_row(p, show_era=True) for p in ps)
+        groups.append(f"""    <section class="era-group" id="y{y}" aria-labelledby="h-{y}">
       <header class="era-head">
-        <p class="era-years">{years(e)}</p>
-        <h2 id="h-{e['key']}">{esc(e['company'])}</h2>
-        <p class="era-role">{esc(e['role'])} · {esc(e['focus'])}</p>
+        <h2 id="h-{y}">{y}</h2>
+        <p class="era-role">{len(ps)} 篇</p>
       </header>
       <div class="note-list">
 {rows}
       </div>
     </section>""")
-    jump = "".join(f'<a href="#{e["key"]}">{years(e)} · {esc(e["company"])}</a>' for e in SITE["eras"] if era_posts(posts, e))
+    jump = "".join(f'<a href="#y{y}">{y}</a>' for y in by_year)
+    topics = "".join(f'<a href="/tags/#{tp["key"]}">{esc(tp["name"])}</a>' for tp in SITE["topics"])
     body = f"""    <section class="page-head">
       <p class="eyebrow">Archive · {len(posts)} 篇</p>
       <h1>文章</h1>
-      <p class="page-dek">按工作经历分段，从最近往回排。每一段写的，基本就是那几年手上在解决的问题。</p>
-      <nav class="jump" aria-label="按经历跳转">{jump}</nav>
+      <p class="page-dek">按年份从最近往回排，也可以按主题看。</p>
+      <nav class="jump" aria-label="按年份跳转">{jump}</nav>
+      <nav class="jump jump-topics" aria-label="按主题">{topics}</nav>
     </section>
 {chr(10).join(groups)}"""
     write("archives/index.html", page("文章", body, "archives", canonical="/archives/"))
 
     # year / month archives (keeps old Hexo URLs alive)
-    by_year = {}
-    for p in posts:
-        by_year.setdefault(p["dt"].year, []).append(p)
     for y, ps in by_year.items():
         archive_list(f"archives/{y}/index.html", f"{y} 年", ps)
         by_month = {}
@@ -322,25 +316,20 @@ def archive_list(path, title, ps):
 
 
 def build_tags(posts):
-    tags = {}
-    for p in posts:
-        for t in p["tags"]:
-            tags.setdefault(t, []).append(p)
-    order = sorted(tags.items(), key=lambda kv: (-len(kv[1]), kv[0]))
-    cloud = "".join(f'<a class="tag" href="#{esc(t)}">{esc(t)} <span>{len(ps)}</span></a>' for t, ps in order)
-    sections = "\n".join(f"""    <section class="era-group" id="{esc(t)}">
-      <header class="era-head"><h2>{esc(t)}</h2><p class="era-role">{len(ps)} 篇</p></header>
+    sections = "\n".join(f"""    <section class="era-group" id="{tp['key']}">
+      <header class="era-head"><h2>{esc(tp['name'])}</h2><p class="era-role">{esc(tp['desc'])} · {len(topic_posts(posts, tp))} 篇</p></header>
       <div class="note-list">
-{chr(10).join(note_row(p, show_era=True) for p in ps)}
+{chr(10).join(note_row(p) for p in topic_posts(posts, tp))}
       </div>
-    </section>""" for t, ps in order)
+    </section>""" for tp in SITE["topics"])
+    cloud = "".join(f'<a class="tag" href="#{tp["key"]}">{esc(tp["name"])} <span>{len(topic_posts(posts, tp))}</span></a>' for tp in SITE["topics"])
     body = f"""    <section class="page-head">
-      <p class="eyebrow">Tags</p>
-      <h1>标签</h1>
-      <nav class="tag-cloud" aria-label="标签">{cloud}</nav>
+      <p class="eyebrow">Topics</p>
+      <h1>主题</h1>
+      <nav class="tag-cloud" aria-label="主题">{cloud}</nav>
     </section>
 {sections}"""
-    write("tags/index.html", page("标签", body, "archives", canonical="/tags/"))
+    write("tags/index.html", page("主题", body, "archives", canonical="/tags/"))
     write("categories/index.html", redirect("/archives/"))
 
 
@@ -356,10 +345,10 @@ def build_posts(posts):
         pager += (f'<a class="pager-next" href="{esc(next_p["path"])}"><span>更新 →</span>{esc(next_p["title"])}</a>'
                   if next_p else "<span></span>")
         pager += "</nav>"
-        e = p["era"]
+        tp = p["topic"]
         body = f"""    <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="{p['date']}">{p['dt']:%Y.%m.%d}</time><span>·</span><a href="/archives/#{e['key']}">{esc(e['company'])} 时期</a><span>·</span>约 {p['minutes']} 分钟</p>
+        <p class="post-meta"><time datetime="{p['date']}">{p['dt']:%Y.%m.%d}</time><span>·</span><a href="/tags/#{tp['key']}">{esc(tp['name'])}</a><span>·</span>约 {p['minutes']} 分钟</p>
         <h1>{esc(p['title'])}</h1>
         <p class="post-dek">{esc(p['summary'])}</p>
         <p class="post-tags">{tags_html(p['tags'])}</p>
@@ -378,10 +367,7 @@ def build_posts(posts):
 def build_about(posts):
     rows = []
     for e in SITE["eras"]:
-        ps = era_posts(posts, e)
         bullets = "".join(f"<li>{esc(b)}</li>" for b in e["bullets"])
-        links = "".join(f'<li><a href="{esc(p["path"])}">{esc(p["title"])}</a></li>' for p in ps)
-        writing = f'<div class="cv-writing"><p>这段时期写的</p><ul>{links}</ul></div>' if ps else ""
         end = e["to"].replace("-", ".") if e["to"] else "至今"
         rows.append(f"""      <li class="cv-item" id="{e['key']}">
         <p class="cv-when">{e['from'].replace('-', '.')} — {end}</p>
@@ -389,7 +375,6 @@ def build_about(posts):
           <h3>{esc(e['company'])}</h3>
           <p class="cv-role">{esc(e['role'])}</p>
           <ul class="cv-bullets">{bullets}</ul>
-          {writing}
         </div>
       </li>""")
     edu = SITE["education"]
@@ -504,8 +489,8 @@ def main():
     build_about(posts)
     build_feed(posts)
     print(f"built {len(posts)} posts")
-    for e in SITE["eras"]:
-        print(f"  {years(e):<12} {e['company']:<16} {len(era_posts(posts, e))}")
+    for tp in SITE["topics"]:
+        print(f"  {tp['name']:<16} {len(topic_posts(posts, tp))}")
 
 
 if __name__ == "__main__":

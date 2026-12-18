@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2023-10-20">2023.10.20</time><span>·</span><a href="/archives/#binanceus">Binance.US 时期</a><span>·</span>约 13 分钟</p>
+        <p class="post-meta"><time datetime="2023-10-20">2023.10.20</time><span>·</span><a href="/tags/#wallet">钱包与支付</a><span>·</span>约 13 分钟</p>
         <h1>移动端 Web3 钱包的密钥安全：从助记词到 Secure Enclave 包裹密钥</h1>
         <p class="post-dek">iOS 自托管钱包怎么存私钥：BIP-39/32/44 派生、Keychain 访问控制和 Secure Enclave 包裹密钥方案。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#Web3">Web3</a><a class="tag" href="/tags/#安全">安全</a></p>
+        <p class="post-tags"><span class="tag">iOS</span><span class="tag">Web3</span><span class="tag">安全</span></p>
       </header>
       <div class="prose">
 <p>做自托管钱包，客户端最核心的一件事就是保管用户的私钥。服务端不碰私钥，丢了就是真丢了，泄露了也追不回来。这篇整理我们在 iOS 上做密钥存储的思路：先讲清楚助记词和私钥的关系，再讲 Keychain 和 Secure Enclave 各自能做什么、不能做什么，最后是我们实际采用的包裹密钥方案。</p>

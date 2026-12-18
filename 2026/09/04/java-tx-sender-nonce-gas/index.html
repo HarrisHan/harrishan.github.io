@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2026-09-04">2026.09.04</time><span>·</span><a href="/archives/#dcs">DCS Card Centre 时期</a><span>·</span>约 12 分钟</p>
+        <p class="post-meta"><time datetime="2026-09-04">2026.09.04</time><span>·</span><a href="/tags/#web3">智能合约与链上服务</a><span>·</span>约 12 分钟</p>
         <h1>Java 后端发链上交易：nonce、gas、卡单替换与结果未知</h1>
         <p class="post-dek">后端发交易的难点在状态管理：并发 nonce、EIP-1559 定价、卡单替换，以及结果未知时绝不换 nonce 重发。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#Java">Java</a><a class="tag" href="/tags/#Web3">Web3</a><a class="tag" href="/tags/#后端">后端</a></p>
+        <p class="post-tags"><span class="tag">Java</span><span class="tag">Web3</span><span class="tag">后端</span></p>
       </header>
       <div class="prose">
 <p>给后端写一个"发链上交易"的模块，第一版通常十几行就能跑：查 nonce、估 gas、签名、<code>eth_sendRawTransaction</code>。真正上了量之后才会发现，这十几行里每一行都有坑：并发请求拿到同一个 nonce、gas 给低了交易卡在内存池几个小时、RPC 超时不知道到底发没发出去、重试一下结果付了两次款。</p>

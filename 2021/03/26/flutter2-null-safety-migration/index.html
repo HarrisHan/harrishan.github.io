@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2021-03-26">2021.03.26</time><span>·</span><a href="/archives/#kidswant">Kidswant 时期</a><span>·</span>约 7 分钟</p>
+        <p class="post-meta"><time datetime="2021-03-26">2021.03.26</time><span>·</span><a href="/tags/#im">IM、Flutter 与服务端</a><span>·</span>约 7 分钟</p>
         <h1>Flutter 2 空安全迁移实录</h1>
         <p class="post-dek">Flutter 2 发布后我们把基础库迁到空安全的过程：依赖升级顺序、dart migrate 的用法、late 与 ! 的取舍，以及混合模式下怎么跑。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#Flutter">Flutter</a><a class="tag" href="/tags/#Dart">Dart</a><a class="tag" href="/tags/#空安全">空安全</a></p>
+        <p class="post-tags"><span class="tag">Flutter</span><span class="tag">Dart</span><span class="tag">空安全</span></p>
       </header>
       <div class="prose">
 <p>3 月初 Flutter 2 发布，Dart 2.12 的健全空安全（sound null safety）正式进入 stable。我们手上有一套内部 Flutter 基础库（网络、存储、路由、通用组件），被好几个业务模块依赖。这三周的主要工作就是把基础库迁移到空安全。记录一下顺序、工具和一些取舍。</p>

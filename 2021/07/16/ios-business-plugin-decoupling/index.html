@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2021-07-16">2021.07.16</time><span>·</span><a href="/archives/#iqiyi">iQIYI 时期</a><span>·</span>约 15 分钟</p>
+        <p class="post-meta"><time datetime="2021-07-16">2021.07.16</time><span>·</span><a href="/tags/#engineering">移动端工程化</a><span>·</span>约 15 分钟</p>
         <h1>在超大 App 里做业务插件：播放页周边模块的解耦方式</h1>
         <p class="post-dek">在一个体量很大的视频 App 里，把播放页周边的互动、推荐卡片等业务做成插件：协议注册、路由、启动期按需初始化、二进制化与编译提速的做法和坑。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#模块化">模块化</a><a class="tag" href="/tags/#Objective-C">Objective-C</a><a class="tag" href="/tags/#CocoaPods">CocoaPods</a></p>
+        <p class="post-tags"><span class="tag">iOS</span><span class="tag">模块化</span><span class="tag">Objective-C</span><span class="tag">CocoaPods</span></p>
       </header>
       <div class="prose">
 <p>这几个月在做的事情，是把播放页周边的一批业务能力以"插件"的形式放进一个已经非常庞大的视频 App 里。播放页是整个 App 最核心、改动最敏感的地方：播放器内核、控制层、手势、弹幕各有归属，而围绕它的业务——互动玩法（投票、答题、浮层活动）、相关推荐卡片、播放结束后的接续面板——迭代频率远高于播放器本身。主工程由很多业务 Pod 组成，任何一个业务团队都不可能也不应该去改主工程的启动流程、播放页结构或者别人的模块。我们要做到的是：插件代码可以独立开发、独立编译、独立出包，主工程只需要在 Podfile 里多一行依赖，播放页只暴露几个挂载点，插件就能把自己的浮层和页面接进来。</p>

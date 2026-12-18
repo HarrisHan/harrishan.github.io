@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2019-12-06">2019.12.06</time><span>·</span><a href="/archives/#kidswant">Kidswant 时期</a><span>·</span>约 8 分钟</p>
+        <p class="post-meta"><time datetime="2019-12-06">2019.12.06</time><span>·</span><a href="/tags/#im">IM、Flutter 与服务端</a><span>·</span>约 8 分钟</p>
         <h1>群消息机器人服务的设计：接入、调度与发送限频</h1>
         <p class="post-dek">把群机器人当成一个普通的后端系统来设计：统一消息接入、可靠的定时任务调度，以及按平台配额和用户体验来控制发送节奏。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#后端">后端</a><a class="tag" href="/tags/#架构">架构</a><a class="tag" href="/tags/#Redis">Redis</a></p>
+        <p class="post-tags"><span class="tag">后端</span><span class="tag">架构</span><span class="tag">Redis</span></p>
       </header>
       <div class="prose">
 <p>今年有相当一部分时间花在一个群消息机器人服务上：运营同学在后台配置好内容和时间，机器人按计划往一批群里发通知，同时能响应群里的关键词做自动回复。听起来像个脚本就能搞定的事，真做成一个服务，会碰到消息接入、任务调度、发送节奏三类典型的工程问题。这里把思路整理成通用的设计，不涉及任何具体平台的私有接口，前提是只使用平台开放的、明确允许的接入方式。</p>

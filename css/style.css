@@ -124,7 +124,7 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 .era-list { list-style: none; margin: 0; padding: 0; border-top: 1px solid var(--line); }
 .era-list a {
   display: grid;
-  grid-template-columns: 9rem 11rem 1fr auto;
+  grid-template-columns: 4rem 16rem 1fr auto;
   gap: 1rem;
   align-items: baseline;
   padding: 1.25rem 0;
@@ -148,6 +148,7 @@ a:focus-visible { outline: 2px solid var(--accent); outline-offset: 4px; }
 /* ---------- archives ---------- */
 .jump { display: flex; flex-wrap: wrap; gap: .6rem 1.6rem; margin-top: 2.2rem; font-family: var(--mono); font-size: .76rem; color: var(--muted); }
 .jump a { border-bottom: 1px solid var(--line); }
+.jump-topics { margin-top: .9rem; font-family: var(--sans); font-size: .84rem; }
 .jump a:hover { color: var(--accent-dark); border-color: var(--accent); }
 .era-group { display: grid; grid-template-columns: 16rem 1fr; gap: 2rem; padding: 3.5rem 0; border-bottom: 1px solid var(--ink); }
 .era-group:last-of-type { border-bottom: 0; }
@@ -251,7 +252,7 @@ pre.code code { font: inherit; background: none; border: 0; padding: 0; color: i
 @media (max-width: 900px) {
   .era-group { grid-template-columns: 1fr; gap: 1.2rem; }
   .era-head { position: static; }
-  .era-list a { grid-template-columns: 7.5rem 1fr auto; }
+  .era-list a { grid-template-columns: 3rem 1fr auto; }
   .era-focus { grid-column: 2 / 3; grid-row: 2; }
 }
 

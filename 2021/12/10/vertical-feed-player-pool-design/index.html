@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2021-12-10">2021.12.10</time><span>·</span><a href="/archives/#iqiyi">iQIYI 时期</a><span>·</span>约 16 分钟</p>
+        <p class="post-meta"><time datetime="2021-12-10">2021.12.10</time><span>·</span><a href="/tags/#media">相机与音视频</a><span>·</span>约 16 分钟</p>
         <h1>竖屏短视频 Feed 的播放器设计：复用池、预加载与边下边播</h1>
         <p class="post-dek">在一个视频 App 里做竖屏上下滑 Feed：用播放器池控制实例和解码器数量，预加载下一条，选对切换时机，再用 AVAssetResourceLoaderDelegate 做边下边播缓存。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#AVFoundation">AVFoundation</a><a class="tag" href="/tags/#短视频">短视频</a><a class="tag" href="/tags/#性能优化">性能优化</a></p>
+        <p class="post-tags"><span class="tag">iOS</span><span class="tag">AVFoundation</span><span class="tag">短视频</span><span class="tag">性能优化</span></p>
       </header>
       <div class="prose">
 <p>最近在一个视频 App 里做竖屏上下滑的短视频 Feed。表面上看就是一个全屏分页的列表，每个 cell 里放一个播放器，但真正做下来，问题几乎都集中在播放器的管理上：到底要创建几个播放器、什么时候开始加载下一条、滑动到一半时该不该切、内存和解码器会不会被撑爆，以及同一条视频反复看时能不能不再下载。这篇按做的顺序记录一下。</p>

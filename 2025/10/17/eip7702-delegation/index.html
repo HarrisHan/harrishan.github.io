@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2025-10-17">2025.10.17</time><span>·</span><a href="/archives/#dcs">DCS Card Centre 时期</a><span>·</span>约 14 分钟</p>
+        <p class="post-meta"><time datetime="2025-10-17">2025.10.17</time><span>·</span><a href="/tags/#web3">智能合约与链上服务</a><span>·</span>约 14 分钟</p>
         <h1>EIP-7702 上线之后：EOA 临时委托合约代码能做什么</h1>
         <p class="post-dek">Pectra 之后 EOA 可以委托合约代码。讲清 type 4 交易机制、批量调用与代付 gas，以及委托合约的安全边界。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#Web3">Web3</a><a class="tag" href="/tags/#Solidity">Solidity</a><a class="tag" href="/tags/#EIP-7702">EIP-7702</a><a class="tag" href="/tags/#安全">安全</a></p>
+        <p class="post-tags"><span class="tag">Web3</span><span class="tag">Solidity</span><span class="tag">EIP-7702</span><span class="tag">安全</span></p>
       </header>
       <div class="prose">
 <p>今年 5 月以太坊主网完成 Pectra 升级，EIP-7702 正式生效，随后各主流 L2 也陆续跟进。这几个月我一直在研究怎么把它用到支付流程里。最吸引人的两点是：普通 EOA 用户也能"一笔交易做多件事"，以及用户手里没有 ETH 也能完成链上操作。但真正动手写委托合约之后，我发现它的安全模型和普通合约差别很大，很多过去理所当然的假设都不成立了。这篇整理一下机制和我认为必须守住的几条边界。</p>

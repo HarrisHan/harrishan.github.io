@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2024-03-08">2024.03.08</time><span>·</span><a href="/archives/#binanceus">Binance.US 时期</a><span>·</span>约 11 分钟</p>
+        <p class="post-meta"><time datetime="2024-03-08">2024.03.08</time><span>·</span><a href="/tags/#wallet">钱包与支付</a><span>·</span>约 11 分钟</p>
         <h1>App 里的链上交易状态追踪：nonce、替换加速、确认数与重组</h1>
         <p class="post-dek">钱包发出 EVM 交易后，如何管理 nonce、处理加速取消、判断确认与重组，并展示给用户。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#Web3">Web3</a><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#Ethereum">Ethereum</a></p>
+        <p class="post-tags"><span class="tag">Web3</span><span class="tag">iOS</span><span class="tag">Ethereum</span></p>
       </header>
       <div class="prose">
 <p>钱包里"发送"按钮按下去之后，真正麻烦的事情才开始。交易广播出去不等于成功，它可能在内存池里挂很久，可能被用户加速替换掉，可能失败，极少数情况下已经打包的区块还会被重组掉。用户只关心一件事：我的钱到底转出去没有。这篇整理我们在 App 里做 EVM 交易状态追踪的设计，以以太坊为例，其他 EVM 链原理相同，只是参数不同。</p>

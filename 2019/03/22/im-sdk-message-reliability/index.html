@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2019-03-22">2019.03.22</time><span>·</span><a href="/archives/#kidswant">Kidswant 时期</a><span>·</span>约 9 分钟</p>
+        <p class="post-meta"><time datetime="2019-03-22">2019.03.22</time><span>·</span><a href="/tags/#im">IM、Flutter 与服务端</a><span>·</span>约 9 分钟</p>
         <h1>自研 IM SDK 的消息可靠性：ID、ACK、重传与离线同步</h1>
         <p class="post-dek">从客户端消息 ID、ACK 与重传、去重，到离线消息同步和本地存储顺序，拆解 IM 消息不丢不重不乱序是怎么做到的。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#IM">IM</a><a class="tag" href="/tags/#Objective-C">Objective-C</a></p>
+        <p class="post-tags"><span class="tag">iOS</span><span class="tag">IM</span><span class="tag">Objective-C</span></p>
       </header>
       <div class="prose">
 <p>做 IM SDK，界面和协议格式都不是难点，难的是一句话：<strong>消息不丢、不重、不乱序</strong>。移动网络下 TCP 连接随时会断，App 随时会被挂起或杀掉，服务端也可能在处理到一半时重启。这篇整理一下我们自研 SDK 在可靠性上的设计，客户端是 Objective-C，本地存储用 WCDB。</p>

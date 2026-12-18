@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2022-04-22">2022.04.22</time><span>·</span><a href="/archives/#binanceus">Binance.US 时期</a><span>·</span>约 13 分钟</p>
+        <p class="post-meta"><time datetime="2022-04-22">2022.04.22</time><span>·</span><a href="/tags/#swift">Swift 与 UI 性能</a><span>·</span>约 13 分钟</p>
         <h1>SwiftUI 从零搭一个生产项目：iOS 15 基线下的状态管理、网络层与 UIKit 边界</h1>
         <p class="post-dek">以 iOS 15 为基线从零起一个 SwiftUI 项目：单向数据流、async/await 网络层，以及哪些地方留给 UIKit。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#SwiftUI">SwiftUI</a><a class="tag" href="/tags/#Swift">Swift</a></p>
+        <p class="post-tags"><span class="tag">iOS</span><span class="tag">SwiftUI</span><span class="tag">Swift</span></p>
       </header>
       <div class="prose">
 <p>今年初我们团队要做一个新的 iOS 项目，讨论了一轮之后决定全量用 SwiftUI，最低版本定在 iOS 15。这个决定在两年前是不敢做的：iOS 13 的 SwiftUI 列表性能差、导航经常出怪问题，iOS 14 好了不少但依然缺 <code>.task</code>、<code>.refreshable</code>、<code>AsyncImage</code> 这些基础件。iOS 15 加上 Swift 5.5 的 async/await，终于让我觉得可以拿来写生产代码了。这篇记录一下项目骨架是怎么搭的，以及踩过的几个坑。</p>

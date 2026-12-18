@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2024-11-15">2024.11.15</time><span>·</span><a href="/archives/#dcs">DCS Card Centre 时期</a><span>·</span>约 15 分钟</p>
+        <p class="post-meta"><time datetime="2024-11-15">2024.11.15</time><span>·</span><a href="/tags/#web3">智能合约与链上服务</a><span>·</span>约 15 分钟</p>
         <h1>EIP-712 与 Permit2：用签名替代 approve 的支付授权</h1>
         <p class="post-dek">从 EIP-712 结构化签名讲起，拆开 Permit2 的两种授权模式，以及 nonce、过期时间和接入时的坑。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#Web3">Web3</a><a class="tag" href="/tags/#Solidity">Solidity</a><a class="tag" href="/tags/#Permit2">Permit2</a></p>
+        <p class="post-tags"><span class="tag">Web3</span><span class="tag">Solidity</span><span class="tag">Permit2</span></p>
       </header>
       <div class="prose">
 <p>做链上收款时，最先撞上的体验问题就是授权。传统 ERC-20 的流程是用户先发一笔 <code>approve</code>，等它上链，再发一笔真正的转账或者让合约 <code>transferFrom</code>。两笔交易、两次 gas、两次钱包弹窗，中间还要等出块。很多用户走到第二步就流失了。更麻烦的是，为了省事，不少项目让用户直接 approve 无限额度，一旦合约出问题，用户钱包里的这个币就全部暴露。</p>

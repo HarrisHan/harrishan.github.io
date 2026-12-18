@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2021-09-17">2021.09.17</time><span>·</span><a href="/archives/#iqiyi">iQIYI 时期</a><span>·</span>约 14 分钟</p>
+        <p class="post-meta"><time datetime="2021-09-17">2021.09.17</time><span>·</span><a href="/tags/#media">相机与音视频</a><span>·</span>约 14 分钟</p>
         <h1>AVPlayer 起播优化：把 HLS 首帧耗时拆开来看</h1>
         <p class="post-dek">在一个视频 App 里优化 AVPlayer 起播：拆解 HLS 首帧链路，调整缓冲与等待策略，提前创建 AVURLAsset，并把首帧和卡顿埋点做准。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#AVFoundation">AVFoundation</a><a class="tag" href="/tags/#HLS">HLS</a><a class="tag" href="/tags/#性能优化">性能优化</a></p>
+        <p class="post-tags"><span class="tag">iOS</span><span class="tag">AVFoundation</span><span class="tag">HLS</span><span class="tag">性能优化</span></p>
       </header>
       <div class="prose">
 <p>在一个视频 App 里，"点进去多久能看到画面"几乎是用户感知最强的指标。最近一段时间我在做播放页的起播优化，播放器用的是系统 AVPlayer，片源以 HLS 为主。一开始大家的直觉都是"调参数"，网上能搜到的也多是把某个属性设成某个值。但真正动手之后发现，不先把首帧耗时拆成几段、每段都量准，调参数基本是在碰运气。这篇记录一下拆解方法、几个真正有效的手段，以及埋点上踩过的坑。</p>

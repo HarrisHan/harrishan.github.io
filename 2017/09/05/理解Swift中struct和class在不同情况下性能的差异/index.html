@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2017-09-05">2017.09.05</time><span>·</span><a href="/archives/#ngs">NGS 时期</a><span>·</span>约 14 分钟</p>
+        <p class="post-meta"><time datetime="2017-09-05">2017.09.05</time><span>·</span><a href="/tags/#swift">Swift 与 UI 性能</a><span>·</span>约 14 分钟</p>
         <h1>理解 Swift 中 struct 和 class 在不同情况下性能的差异</h1>
         <p class="post-dek">从内存分配、引用计数和方法派发三个维度，理解值类型与引用类型的真实成本。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#Swift">Swift</a><a class="tag" href="/tags/#性能">性能</a></p>
+        <p class="post-tags"><span class="tag">iOS</span><span class="tag">Swift</span><span class="tag">性能</span></p>
       </header>
       <div class="prose">
 <p>如果你被问起Swift中struct和class有什么不同的时候你会怎么回答？<br>我想大多数人的第一反应应该是struct是值类型class是引用类型他俩在语义上面不同。在想其他可能就是他们之间的相同点了，比方都可以用来定义类型，都可以有property，都可以有method，所以单从语法上理解他们没什么意义，其实单从语义不同这一条就可以延伸出很多，从初始化方式，内存管理，方法派发方式都是截然不同，当然这不是我们本次讨论的重点，本次主要讨论struct和class在不同情况下性能的差异</p>

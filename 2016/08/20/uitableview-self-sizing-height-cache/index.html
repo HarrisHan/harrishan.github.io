@@ -26,10 +26,10 @@
   <main id="main" class="shell">
     <article class="post">
       <header class="post-head">
-        <p class="post-meta"><time datetime="2016-08-20">2016.08.20</time><span>·</span><a href="/archives/#ngs">NGS 时期</a><span>·</span>约 14 分钟</p>
+        <p class="post-meta"><time datetime="2016-08-20">2016.08.20</time><span>·</span><a href="/tags/#swift">Swift 与 UI 性能</a><span>·</span>约 14 分钟</p>
         <h1>UITableView 自适应高度：从手动计算到 Auto Layout 高度缓存</h1>
         <p class="post-dek">从手动算高度到 iOS 8 的自适应 Cell，再到离屏模板 Cell 加高度缓存，记录缓存怎么失效、滚动卡顿怎么排查。</p>
-        <p class="post-tags"><a class="tag" href="/tags/#iOS">iOS</a><a class="tag" href="/tags/#UITableView">UITableView</a><a class="tag" href="/tags/#Auto Layout">Auto Layout</a><a class="tag" href="/tags/#性能">性能</a></p>
+        <p class="post-tags"><span class="tag">iOS</span><span class="tag">UITableView</span><span class="tag">Auto Layout</span><span class="tag">性能</span></p>
       </header>
       <div class="prose">
 <p>最近在做一个信息流列表页，Cell 里有标题、可变行数的正文、0~9 张图片和一排操作按钮。需求很普通，但列表一长，滚动时就能明显感觉到掉帧，快速往回滑时还会出现"跳一下"的现象。这篇把我这段时间在 Cell 高度这件事上踩过的坑整理一下，从最早的手动计算讲到现在项目里用的 Auto Layout + 高度缓存方案。</p>
