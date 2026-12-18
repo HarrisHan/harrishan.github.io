@@ -393,10 +393,6 @@ def build_about(posts):
         </div>
       </li>""")
     edu = SITE["education"]
-    projects = "\n".join(f"""        <li>
-          <h3>{esc(x['name'])}</h3>
-          <p>{esc(x['text'])}</p>
-        </li>""" for x in SITE["early_projects"])
     contacts = "".join(
         f'<li><span>{esc(s["label"])}</span><a href="{esc(s["url"])}"'
         f'{" target=\"_blank\" rel=\"noreferrer me\"" if s["url"].startswith("http") else ""}>{esc(s["display"])}</a></li>'
@@ -430,26 +426,16 @@ def build_about(posts):
       </ol>
     </section>
 
-    <section class="block" id="projects" aria-labelledby="proj-title">
-      <div class="section-heading">
-        <p class="section-number">03</p>
-        <h2 id="proj-title">早期作品</h2>
-      </div>
-      <ul class="project-list">
-{projects}
-      </ul>
-    </section>
-
     <section class="block block-last" aria-labelledby="contact-title">
       <div class="section-heading">
-        <p class="section-number">04</p>
+        <p class="section-number">03</p>
         <h2 id="contact-title">联系</h2>
       </div>
       <ul class="contact-list">{contacts}</ul>
       <blockquote class="motto">{esc(SITE['motto'])}</blockquote>
     </section>"""
     write("aboutme/index.html", page("经历", body, "about", description=SITE["about_lead"], canonical="/aboutme/"))
-    write("project/index.html", redirect("/aboutme/#projects"))
+    write("project/index.html", redirect("/aboutme/"))
 
 
 def redirect(to):
